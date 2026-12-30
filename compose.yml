@@ -24,6 +24,8 @@ services:
       MAX_BITRATE: ${MAX_BITRATE:-12000}
       FORCE_HTTPS: ${FORCE_HTTPS:-false}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      TURN_KEY_ID: ${TURN_KEY_ID:-}
+      TURN_KEY_API_TOKEN: ${TURN_KEY_API_TOKEN:-}
     volumes:
       - data:/data
       - ${WORKSPACE:-workspace}:/workspace

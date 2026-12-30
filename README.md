@@ -34,6 +34,7 @@ sudo remote-browser setup
 | `sudo remote-browser gpu on` | Chrome 화면도 GPU로 그리기 (끄려면 `off`) |
 | `sudo remote-browser workspace <폴더>` | Claude가 다룰 서버 폴더 연결 (끊으려면 `off`) |
 | `sudo remote-browser lan off` | 원격 Chrome과 Claude의 내부망 접근 차단 (허용은 `on`) |
+| `sudo remote-browser cloudflare` | Cloudflare 터널로 접속할 때 영상 중계 설정 (끄려면 `off`) |
 | `sudo remote-browser config` | 설정 편집 |
 | `sudo remote-browser logs` | 로그를 실시간으로 보기 |
 | `sudo remote-browser logs login` | 로그인 성공과 실패, 차단, 접속 기록 (`logs all`은 전체) |
@@ -70,7 +71,18 @@ docker compose -f compose.yml -f compose.gpu.yml up -d
 - 포트 하나만 엽니다: `8080` **TCP와 UDP 모두**. UDP가 막혀 있으면 TCP로 자동 전환됩니다.
 - 인터넷에 공개할 때는 반드시 HTTPS를 쓰세요. 같은 포트로 `https://<서버 주소>:8080` 접속이 됩니다. 기본 인증서는 자체 서명이라 경고가 뜨며, 정식 인증서는 `TLS_CERT`, `TLS_KEY`에 파일 경로를 지정하거나 Caddy 같은 프록시를 앞에 둡니다.
 - 프록시를 쓸 때는 `TRUST_PROXY=true`로 하고, 영상용 `8080` 포트(TCP/UDP)는 프록시를 거치지 않고 직접 열어 둡니다. 프록시는 `Host` 헤더를 그대로 넘겨야 합니다.
-- HTTP만 통과시키는 터널(Cloudflare Tunnel 등)로는 화면이 나오지 않습니다.
+- Cloudflare Tunnel처럼 웹페이지만 전달하는 터널로는 화면이 나오지 않습니다. 아래처럼 영상 중계를 함께 설정하세요.
+
+### 포트를 열 수 없을 때: Cloudflare Tunnel + TURN
+
+스타링크처럼 공인 IP가 없는 곳에서도 도메인 주소만으로 접속할 수 있습니다. 웹페이지는 터널로, 영상과 소리는 Cloudflare TURN으로 전달됩니다. Cloudflare에 연결된 도메인이 필요합니다. TURN은 월 1,000GB까지 무료이고 그 뒤로는 GB당 $0.05입니다(최고 화질로 시간당 약 5GB). 최신 요금은 [Cloudflare 문서](https://developers.cloudflare.com/realtime/turn/faq/)에서 확인하세요.
+
+1. [Cloudflare 대시보드](https://dash.cloudflare.com)의 **Networking → Tunnels**에서 터널을 만들고, 화면에 나온 설치 명령을 서버에서 실행합니다.
+2. 그 터널의 **Routes → Add route → Published application**에서 쓸 주소를 정하고, **Service URL**에 `http://localhost:8080`(포트를 바꿨다면 그 번호)을 넣습니다.
+3. 대시보드의 **Realtime**에서 TURN 키를 만듭니다. Turn Token ID와 API Token이 나옵니다.
+4. 서버에서 `sudo remote-browser cloudflare`를 실행하고 두 값을 넣습니다. 접속한 사람의 주소를 구분하도록 `TRUST_PROXY`도 함께 켜집니다.
+
+Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 넣습니다. IP 주소로 접속하면 중계를 거치지 않고 바로 연결됩니다. 인터넷에 공개되므로 비밀번호는 길게 정하세요. [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)를 앞에 두면 허용한 사람만 로그인 화면을 볼 수 있습니다.
 
 ## 사용법
 
@@ -103,7 +115,7 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 
 - 로그인하지 않으면 화면과 입력 모두 서버에서 차단됩니다.
 - **로그인을 5번 틀린 주소(IP)는 직접 풀 때까지 차단됩니다.** 비밀번호가 맞아도 들어올 수 없고, 다시 시작해도 유지됩니다. `sudo remote-browser unblock <주소>`로 풉니다(Compose는 `docker compose exec -u app remote-browser remote-browser unblock <주소>`). 맞게 로그인하거나 24시간 동안 틀리지 않으면 횟수는 처음부터 셉니다.
-- 같은 공유기를 쓰는 사람들은 밖에서 보면 주소가 같아 함께 차단됩니다. Caddy나 Nginx 뒤에서 쓴다면 `TRUST_PROXY=true`로 바꿔야 접속한 사람의 주소를 구분합니다. 서버에 IPv6 주소로 접속하면 Docker가 주소를 바꿔 모두 한 주소로 보일 수 있습니다.
+- 같은 공유기를 쓰는 사람들은 밖에서 보면 주소가 같아 함께 차단됩니다. Caddy, Nginx, Cloudflare 터널 뒤에서 쓴다면 `TRUST_PROXY=true`로 바꿔야 접속한 사람의 주소를 구분합니다. 서버에 IPv6 주소로 접속하면 Docker가 주소를 바꿔 모두 한 주소로 보일 수 있습니다.
 - 모든 로그는 서버의 `/var/log/remote-browser/`에 날짜와 함께 남습니다. 달마다 나누어 12개월분을 보관합니다. 비밀번호와 방문한 사이트는 기록하지 않습니다. Compose로 설치했다면 `docker compose logs`로 봅니다.
 - 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. `sudo remote-browser lan off`로 막을 수 있습니다. 그러면 공유기, NAS, 다른 PC, 이 서버와 다른 컨테이너에 접속할 수 없고 인터넷만 됩니다. DNS 서버에는 이름을 묻는 것만 허용합니다. 공유기 관리 화면이 공인 IP로도 열린다면 공유기에서 따로 막아야 합니다. 이 기능은 apt로 설치했을 때만 쓸 수 있습니다.
 - **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. 하지만 연결한 폴더에는 접근할 수 있고, 내부망도 `lan off`로 막지 않으면 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요. `AUTH=false`면 자동으로 꺼집니다.

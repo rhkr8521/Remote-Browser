@@ -21,6 +21,7 @@ usage() {
   status     상태와 접속 주소 보기
   logs       로그를 실시간으로 보기 (끝내기: Ctrl+C)
   logs login 로그인 성공/실패, 차단, 접속 기록 보기 (logs all: 전체 기록)
+  cloudflare Cloudflare 터널로 외부에서 접속할 때 영상 중계(TURN) 설정 (끄기: cloudflare off)
   blocked    로그인을 5번 틀려 차단된 주소 보기
   unblock    차단 해제 (예: unblock 192.168.0.10, 모두: unblock all)
   password   비밀번호 바꾸기
@@ -294,6 +295,43 @@ cmd_workspace() {
   fi
 }
 
+# Cloudflare 터널은 웹페이지만 전달한다. 영상은 TURN으로 중계해야 한다.
+cmd_cloudflare() {
+  need_root cloudflare
+  need_conf
+  local id token code
+  case "${1:-}" in
+    off)
+      put TURN_KEY_ID ""
+      put TURN_KEY_API_TOKEN ""
+      put TRUST_PROXY false
+      echo "영상 중계를 껐습니다." ;;
+    "")
+      echo "Cloudflare 대시보드의 Realtime → TURN Server에서 만든 키를 입력하세요."
+      read -rp "Turn Token ID: " id
+      read -rsp "API Token (화면에 보이지 않음): " token; echo
+      [[ $id =~ ^[A-Za-z0-9_-]+$ && $token =~ ^[A-Za-z0-9_.-]+$ ]] || die "키 형식이 올바르지 않습니다. 빈칸 없이 그대로 붙여 넣으세요."
+      # 토큰이 프로세스 목록에 보이지 않게 표준 입력으로 넘긴다.
+      code=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -m 15 -o /dev/null -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
+        --data '{"ttl":60}' "$(get TURN_API https://rtc.live.cloudflare.com)/v1/turn/keys/$id/credentials/generate-ice-servers" || true)
+      case "$code" in
+        2*) ;;
+        000) die "Cloudflare에 연결할 수 없습니다. 서버의 인터넷 연결을 확인하세요." ;;
+        *) die "Cloudflare가 키를 받아들이지 않았습니다 (응답 $code). 두 값을 다시 확인하세요." ;;
+      esac
+      put TURN_KEY_ID "$id"
+      put TURN_KEY_API_TOKEN "$token"
+      put TRUST_PROXY true
+      echo "키를 확인했습니다. 터널의 서비스 주소는 http://localhost:$(get PORT 8080) 로 정하세요." ;;
+    *) die "사용법: sudo remote-browser cloudflare [off]" ;;
+  esac
+  if systemctl is-active --quiet "$SERVICE"; then
+    systemctl restart --no-block "$SERVICE"
+    sleep 1
+    wait_ready
+  fi
+}
+
 # Docker가 컨테이너에 넘기는 서버의 DNS 주소
 dns_servers() {
   local f=/etc/resolv.conf
@@ -478,6 +516,7 @@ case "${1:-}" in
     if systemctl is-active --quiet "$SERVICE"; then echo "실행 중"; if [ -r "$CONF" ]; then show_url; [ "$(get LAN on)" = on ] || echo "내부망 차단: 켜짐"; fi
     else echo "중지됨"; exit 3; fi ;;
   logs) cmd_logs "${2:-}" ;;
+  cloudflare) cmd_cloudflare "${2:-}" ;;
   blocked) cmd_blocked ;;
   unblock) cmd_unblock "${2:-}" ;;
   password) cmd_password ;;

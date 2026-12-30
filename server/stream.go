@@ -252,8 +252,8 @@ func (s *Streamer) pauseCapture(fn func()) {
 }
 
 // connect는 브라우저의 offer를 받아 answer를 돌려준다.
-func (s *Streamer) connect(offer string, hostIPs []string, onClose func()) (*Peer, string, error) {
-	pc, err := s.api.NewPeerConnection(webrtc.Configuration{})
+func (s *Streamer) connect(offer string, hostIPs []string, relay []iceServer, onClose func()) (*Peer, string, error) {
+	pc, err := s.api.NewPeerConnection(webrtc.Configuration{ICEServers: pionServers(relay)})
 	if err != nil {
 		return nil, "", err
 	}
@@ -271,7 +271,11 @@ func (s *Streamer) connect(offer string, hostIPs []string, onClose func()) (*Pee
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
 			if pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair(); err == nil && pair != nil {
-				log.Printf("영상 연결됨 (%s)", pair.Local.Protocol)
+				how := "직접"
+				if pair.Local.Typ == webrtc.ICECandidateTypeRelay || pair.Remote.Typ == webrtc.ICECandidateTypeRelay {
+					how = "중계"
+				}
+				log.Printf("영상 연결됨 (%s, %s)", pair.Local.Protocol, how)
 			}
 			s.mu.Lock()
 			s.peers[p] = struct{}{}
@@ -327,6 +331,14 @@ func (p *Peer) probe(d *webrtc.DataChannel) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	})
+}
+
+// addCandidate는 브라우저가 알려 준 바깥 주소나 중계 주소로도 연결을 시도하게 한다.
+func (p *Peer) addCandidate(c string) {
+	mid, line := "0", uint16(0)
+	if err := p.pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: c, SDPMid: &mid, SDPMLineIndex: &line}); err != nil {
+		log.Printf("연결 주소를 쓸 수 없습니다: %v", err)
+	}
 }
 
 func (p *Peer) close() {

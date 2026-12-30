@@ -386,3 +386,43 @@ func TestIME(t *testing.T) {
 		t.Error("연결이 끊긴 것을 알지 못함")
 	}
 }
+
+func TestRelay(t *testing.T) {
+	status, calls := 201, 0
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/v1/turn/keys/id/credentials/generate-ice-servers" || r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("잘못된 요청: %s", r.URL.Path)
+		}
+		w.WriteHeader(status)
+		fmt.Fprint(w, `{"iceServers":[{"urls":["stun:s:3478","stun:s:443"]},{"urls":["turn:t:3478?transport=udp","turn:t:3478?transport=tcp","turns:t:5349?transport=tcp","turn:t:443?transport=udp","turns:t:443?transport=tcp"],"username":"u","credential":"c"}]}`)
+	}))
+	defer api.Close()
+	r := newRelay(&Config{TurnAPI: api.URL, TurnID: "id", TurnToken: "tok"})
+	got := fmt.Sprint(r.get())
+	if got != "[{[stun:s:3478]  } {[turn:t:3478?transport=udp turns:t:443?transport=tcp] u c}]" {
+		t.Error(got)
+	}
+	r.get()
+	if calls != 1 {
+		t.Errorf("요청 %d번", calls)
+	}
+	// 갱신에 실패해도 아직 유효한 정보를 쓰고, 유효 기간이 지나면 쓰지 않는다.
+	status = 500
+	r.got, r.tried = time.Now().Add(-20*time.Hour), time.Time{}
+	if len(r.get()) == 0 {
+		t.Error("유효한 정보를 버림")
+	}
+	r.got = time.Now().Add(-48 * time.Hour)
+	if r.get() != nil {
+		t.Error("만료된 정보를 씀")
+	}
+	if newRelay(&Config{}).get() != nil {
+		t.Error("키 없이 중계를 씀")
+	}
+	for host, want := range map[string]bool{"a.example.com": true, "a.example.com:8080": true, "10.0.0.1:8080": false, "[::1]:8080": false, "::1": false, "localhost:8080": false} {
+		if byName(host) != want {
+			t.Error(host)
+		}
+	}
+}

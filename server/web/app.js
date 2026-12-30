@@ -9,12 +9,14 @@ const T = ko ? {
   wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, blocked: (ip) => `로그인을 여러 번 틀려 이 주소(${ip})가 차단됐습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${ip}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
-    drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본',
+    drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본', relayed: '중계(TURN)',
     note: { none: 'GPU를 찾지 못함', unsupported: '이 GPU로는 인코딩할 수 없음', 'nvidia-toolkit': 'NVIDIA를 쓰려면 서버에서 sudo remote-browser nvidia 실행', 'nvidia-reboot': 'NVIDIA를 쓰려면 서버 재부팅 필요', 'nvidia-driver': 'NVIDIA 드라이버를 읽지 못함', 'nvidia-unsupported': 'NVIDIA 드라이버가 이 카드를 지원하지 않음', 'nvidia-error': 'NVIDIA 연결 실패, 서버에서 sudo remote-browser nvidia로 원인 확인', slow: (n) => `GPU가 1080p ${n} fps로 느려서 CPU 사용` },
     gfxNote: { off: '서버에서 sudo remote-browser gpu on으로 켤 수 있음', nodevice: '쓸 수 있는 Intel/AMD GPU가 없음', failed: 'GPU로 그리지 못해 CPU로 전환됨' },
     limited: '서버 속도에 맞춰 영상 해상도나 프레임을 낮춤', full: '없음',
   },
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
+  relay: '영상을 중계하는 서버(TURN)에 연결되지 않습니다. 이 네트워크가 막고 있거나 서버의 인터넷 연결에 문제가 있을 수 있습니다.',
+  tunnel: '영상 연결이 되지 않습니다. Cloudflare 터널로 접속했다면 영상 중계를 설정해야 합니다. 서버에서 실행하세요: sudo remote-browser cloudflare',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
   user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug info', logout: 'Log out',
@@ -23,12 +25,14 @@ const T = ko ? {
   wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, blocked: (ip) => `This address (${ip}) is blocked after too many wrong logins. Unblock it on the server: sudo remote-browser unblock ${ip}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
-    drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original',
+    drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original', relayed: 'relayed (TURN)',
     note: { none: 'no GPU found', unsupported: 'this GPU cannot encode', 'nvidia-toolkit': 'to use NVIDIA, run sudo remote-browser nvidia on the server', 'nvidia-reboot': 'reboot the server to use NVIDIA', 'nvidia-driver': 'cannot read the NVIDIA driver', 'nvidia-unsupported': 'the NVIDIA driver does not support this card', 'nvidia-error': 'NVIDIA failed, run sudo remote-browser nvidia on the server to see why', slow: (n) => `GPU too slow: ${n} fps at 1080p` },
     gfxNote: { off: 'enable on the server with sudo remote-browser gpu on', nodevice: 'no usable Intel/AMD GPU', failed: 'GPU drawing failed, switched to CPU' },
     limited: 'Video resolution or frame rate lowered to match server speed', full: 'None',
   },
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
+  relay: 'Cannot reach the video relay (TURN). This network may block it, or the server may have lost its internet connection.',
+  tunnel: 'Video cannot connect. If you came through a Cloudflare Tunnel, set up the video relay on the server: sudo remote-browser cloudflare',
   media: (p) => `Video cannot connect. Check that port ${p} (UDP or TCP) is open on the server.`,
 };
 document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = T[e.dataset.t]; });
@@ -97,7 +101,7 @@ const viewSize = () => ({ w: Math.round(screenEl.clientWidth), h: Math.round(scr
 function connect() {
   clearTimeout(retryTimer);
   const s = ws = new WebSocket(location.href.replace(/^http/, 'ws').replace(/[?#].*$/, '').replace(/[^/]*$/, 'ws'));
-  s.onopen = () => { retry = 0; negotiate(); };
+  s.onopen = () => { retry = 0; send({ t: 'ice' }); };
   s.onmessage = (e) => onMessage(JSON.parse(e.data));
   s.onclose = async () => {
     if (s !== ws || !active) return;
@@ -116,9 +120,11 @@ function closePeer() {
   if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
 }
 
-async function negotiate() {
+// iceServers는 도메인 이름으로 접속했고 서버에 영상 중계(TURN)를 설정했을 때만 있다.
+async function negotiate(iceServers) {
   closePeer();
-  const p = pc = new RTCPeerConnection();
+  const p = pc = new RTCPeerConnection({ iceServers });
+  p.onicecandidate = (e) => { if (p === pc && e.candidate && /^(srflx|relay)$/.test(e.candidate.type)) send({ t: 'cand', s: e.candidate.candidate }); };
   const stream = new MediaStream();
   for (const kind of ['video', 'audio']) {
     const r = p.addTransceiver(kind, { direction: 'recvonly' }).receiver;
@@ -136,10 +142,14 @@ async function negotiate() {
   p.onconnectionstatechange = () => {
     if (p !== pc) return;
     if (p.connectionState === 'connected') { clearTimeout(mediaTimer); notice(''); }
-    if (p.connectionState === 'disconnected') notice(T.retry);
-    if (p.connectionState === 'failed') { notice(T.retry); setTimeout(() => { if (p === pc) negotiate(); }, 1000); }
+    if (p.connectionState === 'disconnected') {
+      notice(T.retry);
+      // 브라우저가 실패로 판단하기까지는 오래 걸린다. 잠깐 끊긴 것이 아니면 새로 연결한다.
+      setTimeout(() => { if (p === pc && p.connectionState === 'disconnected') send({ t: 'ice' }); }, 5000);
+    }
+    if (p.connectionState === 'failed') { notice(T.retry); setTimeout(() => { if (p === pc) send({ t: 'ice' }); }, 1000); }
   };
-  mediaTimer = setTimeout(() => notice(T.media(location.port || '8080')), 10000);
+  mediaTimer = setTimeout(() => notice(iceServers.length ? T.relay : /[a-z]/i.test(location.hostname) && !location.port ? T.tunnel : T.media(location.port || '8080')), 12000);
   const offer = await p.createOffer();
   offer.sdp = offer.sdp.replace(/(a=fmtp:\d+ [^\r\n]*useinbandfec=1)/g, '$1;stereo=1');
   await p.setLocalDescription(offer);
@@ -149,7 +159,8 @@ async function negotiate() {
 async function onMessage(m) {
   if (m.w) desk = { w: m.w, h: m.h };
   if (m.t === 'answer' && pc) await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
-  else if (m.t === 'error') setTimeout(negotiate, 2000);
+  else if (m.t === 'ice') negotiate(m.servers || []);
+  else if (m.t === 'error') setTimeout(() => send({ t: 'ice' }), 2000);
   else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
   else if (m.t === 'clip') setClipboard(m.s);
   else if (m.t === 'ime') { remoteIme = m.on; if (remoteIme) keys.classList.remove('floating'); }
@@ -442,7 +453,7 @@ function renderStats(s, sv) {
   );
   rows.push(
     [d.rate, `${s.mbps} Mbps (${d.max} ${((s.target || 0) / 1000).toFixed(1)})`],
-    [d.net, `${s.rtt} ms · ${d.buffer} ${s.buffer} ms · ${s.proto.toUpperCase()}`],
+    [d.net, `${s.rtt} ms · ${d.buffer} ${s.buffer} ms · ${s.proto.toUpperCase()}${s.relayed ? ` · ${d.relayed}` : ''}`],
     [d.loss, `${s.lost} / ${s.dropped} / ${s.freezes}`],
   );
   $('stats').replaceChildren(...rows.flatMap(([k, v]) => {
@@ -466,13 +477,13 @@ setInterval(async () => {
 let server = {}, last = null, freezes = 0, pending = [];
 setInterval(async () => {
   if (!pc || pc.connectionState !== 'connected') { last = null; return; }
-  let v, a, rtt = 0, proto = '';
+  let v, a, rtt = 0, proto = '', relayed = false;
   const all = await pc.getStats();
   all.forEach((r) => {
     if (r.type === 'inbound-rtp') { if (r.kind === 'video') v = r; else a = r; }
     if (r.type === 'transport' && r.selectedCandidatePairId) {
       const cp = all.get(r.selectedCandidatePairId);
-      if (cp) { rtt = (cp.currentRoundTripTime || 0) * 1000; proto = (all.get(cp.remoteCandidateId) || {}).protocol || ''; }
+      if (cp) { rtt = (cp.currentRoundTripTime || 0) * 1000; const lc = all.get(cp.localCandidateId) || {}, rc = all.get(cp.remoteCandidateId) || {}; proto = rc.protocol || ''; relayed = lc.candidateType === 'relay' || rc.candidateType === 'relay'; }
     }
   });
   if (!v) return;
@@ -486,7 +497,7 @@ setInterval(async () => {
     const n = v.jitterBufferEmittedCount - last.jitterBufferEmittedCount;
     window.rbStats = {
       fps: Math.round((v.framesDecoded - last.framesDecoded) / dt), width: v.frameWidth, height: v.frameHeight,
-      mbps: +((v.bytesReceived - last.bytesReceived) * 8 / dt / 1e6).toFixed(1), rtt: Math.round(rtt), proto,
+      mbps: +((v.bytesReceived - last.bytesReceived) * 8 / dt / 1e6).toFixed(1), rtt: Math.round(rtt), proto, relayed,
       buffer: n ? Math.round((v.jitterBufferDelay - last.jitterBufferDelay) / n * 1000) : 0,
       dropped: v.framesDropped, lost: v.packetsLost, freezes, audioLost: a ? a.concealedSamples : 0,
       target: server.kbps, enc: server.enc, server,

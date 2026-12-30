@@ -17,6 +17,9 @@ type Config struct {
 	Username     string
 	Password     string
 	PublicIPs    []string
+	TurnAPI      string
+	TurnID       string
+	TurnToken    string
 	StartURL     string
 	Lang         string
 	Encoder      string
@@ -72,7 +75,7 @@ func loadConfig() *Config {
 		DataDir:      env("DATA_DIR", "/data"),
 		Auth:         envBool("AUTH", true),
 		Username:     env("LOGIN_USER", ""),
-		Password:     os.Getenv("PASSWORD"),
+		Password:     takeSecret("PASSWORD"),
 		StartURL:     env("START_URL", "https://www.google.com"),
 		Lang:         env("BROWSER_LANG", "ko"),
 		Encoder:      env("ENCODER", "auto"),
@@ -86,6 +89,9 @@ func loadConfig() *Config {
 		ChromeFlags:  strings.Fields(env("CHROME_FLAGS", "")),
 		ChromeGPU:    envBool("CHROME_GPU", false),
 		Apps:         envBool("APPS", true),
+		TurnAPI:      env("TURN_API", "https://rtc.live.cloudflare.com"),
+		TurnID:       env("TURN_KEY_ID", ""),
+		TurnToken:    takeSecret("TURN_KEY_API_TOKEN"),
 	}
 	for _, ip := range strings.Split(env("PUBLIC_IP", ""), ",") {
 		if ip = strings.TrimSpace(ip); ip != "" {
@@ -104,8 +110,6 @@ func loadConfig() *Config {
 	if c.Auth && c.Password == "" {
 		c.Password = generatedPassword(filepath.Join(c.DataDir, "password"))
 	}
-	// Chrome을 포함한 자식 프로세스에 비밀번호가 넘어가지 않게 한다.
-	os.Unsetenv("PASSWORD")
 	return c
 }
 

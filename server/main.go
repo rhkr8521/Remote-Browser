@@ -27,6 +27,7 @@ var webFiles embed.FS
 type Server struct {
 	cfg     *Config
 	auth    *Auth
+	relay   *Relay
 	stream  *Streamer
 	desktop *Desktop
 	screen  atomic.Pointer[Screen] // 지금 보내는 화면. 바꿀 때는 resize를 잡는다
@@ -60,6 +61,9 @@ type Client struct {
 	peer  *Peer
 	keys  map[byte]bool
 	btns  map[byte]bool
+	relay []iceServer
+
+	byName bool // 도메인 이름으로 접속했다
 }
 
 type message struct {
@@ -134,6 +138,9 @@ func main() {
 	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, clients: map[*Client]struct{}{}}
 	s.resetLimits()
 	s.auth.onLogout = s.kick
+	if s.relay = newRelay(cfg); s.relay != nil {
+		go s.relay.get() // 미리 받아 두면 첫 접속이 빠르고, 키가 틀렸으면 로그로 바로 알 수 있다
+	}
 	s.auth.failFile = filepath.Join(cfg.DataDir, "auth", "fails.json")
 	s.auth.loadFails()
 	go s.auth.serveAdmin()
@@ -211,7 +218,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(2 << 20)
-	c := &Client{srv: s, ws: ws, token: s.auth.token(r), send: make(chan any, 64), done: make(chan struct{}),
+	c := &Client{srv: s, ws: ws, token: s.auth.token(r), send: make(chan any, 64), done: make(chan struct{}), byName: byName(r.Host),
 		keys: map[byte]bool{}, btns: map[byte]bool{}}
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
@@ -316,7 +323,7 @@ func (c *Client) handle(m *message) {
 			s.resize.Unlock()
 		}
 		s.setSize(m.W, m.H)
-		p, sdp, err := s.stream.connect(m.SDP, s.hostIPs(m.Host), func() {})
+		p, sdp, err := s.stream.connect(m.SDP, s.hostIPs(m.Host), c.relay, func() {})
 		if err != nil {
 			log.Printf("연결 협상 실패: %v", err)
 			c.push(map[string]any{"t": "error"})
@@ -326,6 +333,16 @@ func (c *Client) handle(m *message) {
 		s.resize.Lock()
 		c.push(map[string]any{"t": "answer", "sdp": sdp, "w": s.screen.Load().w, "h": s.screen.Load().h})
 		s.resize.Unlock()
+	case "ice": // 브라우저가 연결을 시작하기 전에 묻는다
+		c.relay = nil
+		if c.byName {
+			c.relay = s.relay.get()
+		}
+		c.push(map[string]any{"t": "ice", "servers": c.relay})
+	case "cand":
+		if c.peer != nil && c.relay != nil {
+			c.peer.addCandidate(m.S)
+		}
 	case "size":
 		s.setSize(m.W, m.H)
 	case "m":

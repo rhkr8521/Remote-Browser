@@ -26,6 +26,7 @@ type Auth struct {
 	fails    map[string]*failure
 	failFile string // 비어 있으면 저장하지 않는다
 	onLogout func(token string)
+	warn     sync.Once
 }
 
 func newAuth(cfg *Config) *Auth {
@@ -101,6 +102,11 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		reply(w, 400, map[string]any{"error": "bad"})
 		return
+	}
+	if !a.cfg.TrustProxy && r.Header.Get("Cf-Connecting-Ip") != "" {
+		a.warn.Do(func() {
+			log.Print("경고: Cloudflare를 거친 접속이 모두 같은 주소로 보여 한 명이 틀려도 함께 차단됩니다. 설정에서 TRUST_PROXY=true로 바꾸세요.")
+		})
 	}
 	ip := a.clientIP(r)
 	key := ipKey(ip)
