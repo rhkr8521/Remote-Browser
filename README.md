@@ -32,6 +32,7 @@ sudo remote-browser setup
 | `sudo remote-browser restart` | 다시 시작. 이때 Chrome도 최신으로 업데이트 |
 | `sudo remote-browser password` | 비밀번호 바꾸기 |
 | `sudo remote-browser gpu on` | Chrome 화면도 GPU로 그리기 (끄려면 `off`) |
+| `sudo remote-browser workspace <폴더>` | Claude가 다룰 서버 폴더 연결 (끊으려면 `off`) |
 | `sudo remote-browser config` | 설정 편집 |
 | `sudo remote-browser logs` | 로그 보기 |
 | `sudo apt upgrade` | remote-browser 업데이트 |
@@ -69,7 +70,7 @@ docker compose -f compose.yml -f compose.gpu.yml up -d
 
 ## 사용법
 
-- 화면 아래 가운데의 초록색 선에 마우스를 올리면 전체 화면, 소리 조절, 디버그 정보, 로그아웃 버튼이 나옵니다. 소리 크기는 내 브라우저에서만 바뀝니다.
+- 화면 아래 가운데의 초록색 선에 마우스를 올리면 전체 화면, 소리 조절, Apps, 디버그 정보, 로그아웃 버튼이 나옵니다. 소리 크기는 내 브라우저에서만 바뀝니다.
 - **디버그 정보**에서 화질, fps, GPU 가속 여부, 서버 CPU, 네트워크 상태를 볼 수 있습니다. 영상이 버벅거리면 `원격 Chrome`과 `내 화면`의 fps, `서버 CPU`를 먼저 확인하세요.
 - 서버가 버거우면 Chrome 크기는 그대로 두고 인코더 설정, 영상 해상도, 프레임 순서로 자동으로 낮추고, 여유가 생기면 각각 따로 되돌립니다. 화면이 멈춰 있을 때는 원래 해상도로 보냅니다. Chrome이 60fps를 그리지 못하면 해상도를 지키고 낼 수 있는 프레임(30~55fps)에 맞춥니다. 동영상을 전체 화면으로 보는 동안에는 Chrome도 보내는 크기로만 그려 부담을 줄입니다.
 - 한글은 내 컴퓨터의 입력기로 조합한 뒤 완성된 글자가 전송됩니다.
@@ -77,16 +78,28 @@ docker compose -f compose.yml -f compose.gpu.yml up -d
 - `Ctrl+T`, `Ctrl+W` 같은 키는 HTTPS로 접속해 전체 화면으로 바꾸면 원격으로 전달됩니다(Chrome, Edge).
 - 여러 명이 동시에 접속하면 **같은 화면을 함께** 보고 조작합니다.
 
+## Apps: Claude 데스크톱
+
+툴바의 **Apps**에서 **Claude**를 누르면 화면이 Claude 데스크톱 앱(채팅, Claude Code)으로 바뀝니다. 같은 메뉴에서 **Chrome**을 누르거나 앱의 창을 최소화하면 Chrome으로 돌아옵니다.
+
+- 처음 한 번 Anthropic 공식 저장소에서 내려받습니다(약 200MB, 설치하면 약 700MB). 이후에는 앱을 켤 때마다 최신 버전인지 확인합니다.
+- 로그인 화면은 원격 Chrome에 열리고, 끝나면 앱으로 돌아옵니다. Claude Code를 쓰려면 Claude 유료 구독 등이 필요합니다.
+- 다른 화면을 보거나 접속이 끊겨도 앱은 계속 실행됩니다. 메뉴의 **종료**를 누르거나 remote-browser를 다시 시작하면 멈춥니다.
+- 파일은 컨테이너의 `~/workspace`에 두세요. 서버의 프로젝트를 다루려면 `sudo remote-browser workspace /home/me/projects`(Compose는 `WORKSPACE`)로 폴더를 하나 연결합니다. 앱에서는 같은 `workspace`로 보입니다. 연결한 폴더의 파일은 실제로 바뀌므로 git 등으로 백업해 두세요.
+- 컨테이너에는 git, python3, ripgrep 등 기본 도구만 있습니다. 서버에 설치된 프로그램은 쓸 수 없고, 가상머신이 필요한 Cowork도 쓸 수 없습니다. 앱의 소리와 마이크도 지원하지 않습니다.
+- 앱을 켜면 메모리를 1GB 이상 더 씁니다. 메모리가 4GB보다 적은 기기에서는 권하지 않습니다.
+
 ## 설정
 
 apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바꿉니다. 모든 항목은 [.env.example](.env.example)에 설명과 함께 있습니다. 그 밖에 `docker run -e`로 줄 수 있는 값: `PASSWORD_FILE`(비밀번호 파일), `AUDIO_BITRATE`(kbps, 기본 160), `CHROME_FLAGS`(Chrome 추가 옵션), `DEBUG=1`(내부 로그 표시).
 
-방문 기록과 로그인 상태는 `/data` 볼륨에 남습니다. 모두 지우려면 `sudo remote-browser reset`(Compose는 `docker compose down -v`)을 실행합니다.
+방문 기록, 로그인 상태, Claude와 기본 작업 폴더는 `/data` 볼륨에 남습니다. 모두 지우려면 `sudo remote-browser reset`(Compose는 `docker compose down -v`)을 실행합니다.
 
 ## 보안
 
 - 로그인하지 않으면 화면과 입력 모두 서버에서 차단됩니다. 5번 틀리면 30초부터 최대 15분까지 잠깁니다.
 - 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. 믿는 사람에게만 비밀번호를 알려 주세요.
+- **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. 하지만 연결한 폴더와 내부망에는 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요. `AUTH=false`면 자동으로 꺼집니다.
 - `seccomp=unconfined`는 Chrome이 자체 샌드박스를 만들기 위해 필요합니다. 대신 서버와 Chrome은 권한이 전혀 없는 일반 사용자로 실행됩니다. 이 옵션이 없으면 Chrome 샌드박스가 꺼지므로 빼지 마세요.
 - Chrome은 이미지에 들어 있지 않습니다. 시작할 때마다 Google 공식 저장소에서 서명을 확인하고 최신 버전을 받습니다. 오래 켜 두었다면 가끔 다시 시작해 주세요.
 
@@ -110,7 +123,9 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 | `server/auth.go` | 로그인과 세션 |
 | `server/listen.go` | HTTP, HTTPS, WebRTC를 포트 하나로 처리 |
 | `server/monitor.go` | 서버 상태 측정, 부하에 따른 화질 조절 |
+| `server/apps.go` | Claude 앱 실행과 화면 전환 |
+| `server/screen.go` | 가상 화면 하나의 크기와 상태 |
 | `server/desktop.go` | 가상 화면, 소리, Chrome 실행과 복구 |
-| `docker/chrome-update.sh` | Chrome 내려받기와 업데이트 |
+| `docker/chrome-update.sh`, `docker/claude-update.sh` | Chrome과 Claude 내려받기와 업데이트 |
 | `packaging/` | apt 패키지와 저장소 만들기 |
 | `server/web/` | 브라우저에서 보이는 화면 |

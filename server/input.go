@@ -8,7 +8,6 @@ import (
 	"image/png"
 	"io"
 	"log"
-	"os/exec"
 	"slices"
 	"sync"
 	"time"
@@ -60,11 +59,13 @@ type Input struct {
 	next  int
 	held  map[byte]int
 	per   int
+	btns  map[byte]bool
+	sc    *Screen
 }
 
-func newInput() (*Input, error) {
+func newInput(sc *Screen) (*Input, error) {
 	xgb.Logger.SetOutput(io.Discard) // 인증 파일이 없다는 안내가 매번 찍히는 것을 막는다
-	x, err := xgb.NewConn()
+	x, err := xgb.NewConnDisplay(sc.display)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func newInput() (*Input, error) {
 	}
 	setup := xproto.Setup(x)
 	in := &Input{x: x, root: setup.DefaultScreen(x).Root, syms: map[xproto.Keysym]keyRef{},
-		used: map[xproto.Keysym]byte{}, owner: map[byte]xproto.Keysym{}, held: map[byte]int{}}
+		used: map[xproto.Keysym]byte{}, owner: map[byte]xproto.Keysym{}, held: map[byte]int{}, btns: map[byte]bool{}, sc: sc}
 	lo, hi := setup.MinKeycode, setup.MaxKeycode
 	m, err := xproto.GetKeyboardMapping(x, lo, byte(hi-lo+1)).Reply()
 	if err != nil {
@@ -113,6 +114,11 @@ func (in *Input) move(x, y int) {
 func (in *Input) button(b byte, down bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	if down {
+		in.btns[b] = true
+	} else {
+		delete(in.btns, b)
+	}
 	in.fake(map[bool]byte{true: xproto.ButtonPress, false: xproto.ButtonRelease}[down], b, 0, 0)
 }
 
@@ -131,6 +137,20 @@ func (in *Input) wheel(dx, dy int) {
 	}
 	turn(dy, 4, 5)
 	turn(dx, 6, 7)
+}
+
+// releaseAll은 다른 화면으로 넘어갈 때 누르고 있던 키와 버튼을 놓는다.
+func (in *Input) releaseAll() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	for k := range in.held {
+		in.release(k)
+	}
+	for b := range in.btns {
+		in.fake(xproto.ButtonRelease, b, 0, 0)
+	}
+	clear(in.held)
+	clear(in.btns)
 }
 
 func (in *Input) press(code byte)   { in.fake(xproto.KeyPress, code, 0, 0) }
@@ -224,7 +244,7 @@ func (in *Input) assign(sym xproto.Keysym) byte {
 
 func (in *Input) paste(s string) {
 	if s != "" {
-		cmd := exec.Command("xclip", "-selection", "clipboard", "-in")
+		cmd := in.sc.cmd("xclip", "-selection", "clipboard", "-in")
 		cmd.Stdin = bytes.NewReader([]byte(s))
 		if err := cmd.Run(); err != nil {
 			log.Printf("클립보드 설정 실패: %v", err)
@@ -244,8 +264,8 @@ func (in *Input) paste(s string) {
 	}
 }
 
-func readClipboard() string {
-	cmd := exec.Command("timeout", "2", "xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING")
+func readClipboard(sc *Screen) string {
+	cmd := sc.cmd("timeout", "2", "xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING")
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return ""
@@ -259,8 +279,8 @@ func readClipboard() string {
 }
 
 // watchX는 커서 모양, 클립보드, 화면 내용이 바뀔 때마다 알려 준다.
-func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time.Time), onFullscreen func(bool)) error {
-	x, err := xgb.NewConn()
+func watchX(sc *Screen, onCursor func(cursorMsg), onClipboard func(string), onDraw func(time.Time), onFullscreen, onWindows func(bool)) error {
+	x, err := xgb.NewConnDisplay(sc.display)
 	if err != nil {
 		return err
 	}
@@ -290,7 +310,7 @@ func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time
 	if err := damage.CreateChecked(x, dmg, xproto.Drawable(root), damage.ReportLevelNonEmpty).Check(); err != nil {
 		return err
 	}
-	go watchFullscreen(x, root, onFullscreen)
+	go watchWindows(x, root, onFullscreen, onWindows)
 	go func() {
 		for {
 			ev, err := x.WaitForEvent()
@@ -307,7 +327,7 @@ func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time
 				}
 			case xfixes.SelectionNotifyEvent:
 				go func() {
-					if s := readClipboard(); s != "" {
+					if s := readClipboard(sc); s != "" {
 						onClipboard(s)
 					}
 				}()
@@ -317,8 +337,8 @@ func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time
 	return nil
 }
 
-// watchFullscreen은 맨 앞 창이 전체 화면인지 지켜본다.
-func watchFullscreen(x *xgb.Conn, root xproto.Window, on func(bool)) {
+// watchWindows는 맨 앞 창이 전체 화면인지, 보이는 창이 있는지 지켜본다.
+func watchWindows(x *xgb.Conn, root xproto.Window, onFull, onVisible func(bool)) {
 	atom := func(name string) xproto.Atom {
 		r, err := xproto.InternAtom(x, false, uint16(len(name)), name).Reply()
 		if err != nil {
@@ -327,6 +347,7 @@ func watchFullscreen(x *xgb.Conn, root xproto.Window, on func(bool)) {
 		return r.Atom
 	}
 	active, state, full := atom("_NET_ACTIVE_WINDOW"), atom("_NET_WM_STATE"), atom("_NET_WM_STATE_FULLSCREEN")
+	clients, hidden := atom("_NET_CLIENT_LIST"), atom("_NET_WM_STATE_HIDDEN")
 	list := func(w xproto.Window, prop xproto.Atom) (out []uint32) {
 		r, err := xproto.GetProperty(x, false, w, prop, xproto.GetPropertyTypeAny, 0, 32).Reply()
 		if err != nil || r.Format != 32 {
@@ -337,15 +358,22 @@ func watchFullscreen(x *xgb.Conn, root xproto.Window, on func(bool)) {
 		}
 		return out
 	}
-	was := false
+	was, seen := false, false
 	for range time.Tick(200 * time.Millisecond) {
+		visible := slices.ContainsFunc(list(root, clients), func(w uint32) bool {
+			return !slices.Contains(list(xproto.Window(w), state), uint32(hidden))
+		})
+		if visible != seen {
+			seen = visible
+			onVisible(visible)
+		}
 		w := list(root, active)
 		if len(w) == 0 || w[0] == 0 {
 			continue
 		}
 		if now := slices.Contains(list(xproto.Window(w[0]), state), uint32(full)); now != was {
 			was = now
-			on(now)
+			onFull(now)
 		}
 	}
 }

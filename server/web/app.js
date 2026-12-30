@@ -4,6 +4,8 @@ const ko = navigator.language.startsWith('ko');
 document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
   user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그 정보', logout: '로그아웃',
+  apps: { preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
+    wait: (n) => `${n} 앱을 여는 중입니다. 처음에는 내려받느라 몇 분 걸릴 수 있습니다. 준비되면 화면이 바뀝니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
   wrong: '로그인 정보가 맞지 않습니다.', wait: (s) => `로그인 시도가 너무 많습니다. ${s}초 뒤에 다시 시도하세요.`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
@@ -16,6 +18,8 @@ const T = ko ? {
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
   user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug info', logout: 'Log out',
+  apps: { preparing: 'Preparing', running: 'Running', active: 'On screen', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
+    wait: (n) => `Opening ${n}. The first time takes a few minutes to download. The screen switches when it is ready.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
   wrong: 'Those login details are not correct.', wait: (s) => `Too many attempts. Try again in ${s} seconds.`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
@@ -38,6 +42,7 @@ async function boot() {
   let st;
   try { st = await (await fetch('api/status')).json(); } catch { setTimeout(boot, 2000); return; }
   $('b-logout').hidden = !st.auth;
+  $('b-apps').hidden = !st.apps;
   if (st.ok) return startScreen();
   active = false;
   screenEl.hidden = true;
@@ -145,6 +150,7 @@ async function onMessage(m) {
   else if (m.t === 'error') setTimeout(negotiate, 2000);
   else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
   else if (m.t === 'clip') setClipboard(m.s);
+  else if (m.t === 'app') { document.title = m.id === 'chrome' ? 'Chrome' : 'Claude'; waitApp(null); }
   else if (m.t === 'stat') server = m;
 }
 
@@ -327,6 +333,67 @@ function flushClipboard() {
   a.remove();
   keys.focus({ preventScroll: true });
 }
+
+/* ---------- 앱 ---------- */
+const menu = $('apps');
+$('b-apps').textContent = 'Apps';
+function closeMenu() { menu.hidden = true; $('b-apps').ariaExpanded = 'false'; }
+async function getApps() {
+  try { const r = await fetch('api/apps'); if (r.ok) return await r.json(); } catch { /* 서버가 아직 꺼져 있음 */ }
+  return [];
+}
+const act = (a, what) => fetch(`api/apps/${a.id}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.ok, () => false);
+let toastTimer, waitTimer;
+function toast(t, ms) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = t;
+  if (ms) toastTimer = setTimeout(() => toast(''), ms);
+}
+// 앱의 창이 나타나면 서버가 화면을 바꾸고 알려 준다. 그때까지 상태를 보여 준다.
+function waitApp(a) {
+  clearInterval(waitTimer);
+  toast('');
+  if (!a) return;
+  toast(T.apps.wait(a.name));
+  waitTimer = setInterval(async () => {
+    const now = (await getApps()).find((x) => x.id === a.id);
+    if (now && now.state === 'failed') { waitApp(null); toast(T.apps.error(a.name), 8000); }
+  }, 2000);
+}
+async function openApp(a) {
+  closeMenu();
+  keys.focus();
+  if (a.active) return;
+  if (a.id !== 'chrome') waitApp(a);
+  if (!await act(a, 'open')) { waitApp(null); toast(T.apps.error(a.name), 8000); }
+}
+$('b-apps').onclick = async () => {
+  if (!menu.hidden) { closeMenu(); keys.focus(); return; }
+  const list = await getApps();
+  menu.replaceChildren(...list.map((a) => {
+    const row = document.createElement('div'), b = document.createElement('button'), n = document.createElement('span'), s = document.createElement('small');
+    n.textContent = a.name;
+    s.textContent = a.active ? T.apps.active : a.id === 'chrome' ? '' : T.apps[a.state];
+    b.className = 'open';
+    b.ariaCurrent = String(a.active);
+    b.append(n, s);
+    b.onclick = () => openApp(a);
+    row.append(b);
+    if (a.id !== 'chrome' && a.state === 'running') {
+      const x = document.createElement('button');
+      x.textContent = T.apps.stop;
+      x.onclick = () => { closeMenu(); if (confirm(T.apps.confirm(a.name))) act(a, 'stop'); keys.focus(); };
+      row.append(x);
+    }
+    return row;
+  }));
+  if (!list.length) return toast(T.net, 5000);
+  menu.hidden = false;
+  $('b-apps').ariaExpanded = 'true';
+  menu.querySelector('button').focus();
+};
+$('bar').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { closeMenu(); $('b-apps').focus(); } });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#apps, #b-apps')) closeMenu(); }, true);
 
 /* ---------- 도구 막대와 연결 정보 ---------- */
 $('b-full').onclick = async () => {

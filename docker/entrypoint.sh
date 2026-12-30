@@ -1,6 +1,8 @@
 #!/bin/sh
 # root로 시작해 권한만 정리한 뒤, 서버와 Chrome은 일반 사용자로 실행한다.
 set -e
+# 다시 시작한 컨테이너에 앱 사용자가 만들어 둔 파일이 남아 있을 수 있어 새로 만든다.
+[ "$(id -u)" != 0 ] || rm -rf /tmp/chrome-apt /tmp/runtime-app /tmp/runtime-dev
 mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 export HOME=/home/app XDG_RUNTIME_DIR=/tmp/runtime-app
 
@@ -10,8 +12,17 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 mkdir -p "$DATA_DIR" "$XDG_RUNTIME_DIR"
-chown app:app "$DATA_DIR" "$XDG_RUNTIME_DIR"
-chmod 700 "$DATA_DIR" "$XDG_RUNTIME_DIR"
+chown app:app "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+# 0.1.11까지는 사용자 번호가 달랐으므로 예전 데이터의 주인을 한 번 바꾼다.
+if [ "$(stat -c %u "$DATA_DIR")" != "$(id -u app)" ]; then
+  find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name chrome ! -name dev -exec chown -hR app:app {} +
+  chown app:app "$DATA_DIR"
+fi
+# 앱 사용자는 이 폴더를 지나 자기 폴더로만 갈 수 있다. 나머지는 읽지 못한다.
+mkdir -p "$DATA_DIR/profile" && chown app:app "$DATA_DIR/profile"
+find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name chrome ! -name dev ! -type l -exec chmod go-rwx {} +
+chmod 711 "$DATA_DIR"
 
 if [ $# -eq 0 ] && ! chrome-update; then
   if [ ! -x "$DATA_DIR/chrome/chrome" ]; then
@@ -20,6 +31,51 @@ if [ $# -eq 0 ] && ! chrome-update; then
   fi
   echo "Chrome 업데이트를 확인하지 못해 설치된 버전으로 시작합니다."
 fi
+
+# 앱(Claude)은 Chrome과 다른 사용자(dev)로 실행한다. 연결한 서버 폴더의 주인과
+# 번호를 맞춰야 서로 만든 파일을 고칠 수 있다. 관리자(root) 폴더라면 맞추지 않는다.
+start_apps() {
+  dev=$DATA_DIR/dev uid=1000 gid=1000
+  work=${WORKSPACE_DIR:-$dev/workspace}
+  if [ -n "${WORKSPACE_DIR:-}" ]; then
+    uid=$(stat -c %u "$work") gid=$(stat -c %g "$work")
+    if [ "$uid" = 0 ] || [ "$uid" = "$(id -u app)" ]; then
+      echo "연결한 폴더의 주인이 일반 사용자가 아니어서 앱이 파일을 고치지 못할 수 있습니다."
+      uid=1000 gid=1000
+    fi
+    if [ "$gid" = 0 ] || [ "$gid" = "$(id -g app)" ]; then gid=$uid; fi
+  fi
+  sed -i "s/^dev:x:[0-9]*:[0-9]*:/dev:x:$uid:$gid:/" /etc/passwd
+  sed -i "s/^dev:x:[0-9]*:/dev:x:$gid:/" /etc/group
+  if [ -L "$dev" ]; then rm "$dev"; fi
+  mkdir -p "$dev"
+  if [ "$(stat -c %u:%g "$dev")" != "$uid:$gid" ]; then chown -hR "$uid:$gid" "$dev"; fi
+  chmod 700 "$dev"
+  as_dev="setpriv --reuid=$uid --regid=$gid --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs"
+  # 연결한 폴더도 같은 자리(~/workspace)에서 보이게 하고, 파일 선택 창의 즐겨찾기에 넣는다.
+  # shellcheck disable=SC2086,SC2016
+  $as_dev env HOME="$dev" sh -c 'cd "$HOME"; if [ -L workspace ]; then rm workspace; fi
+    if [ "$1" = "$HOME/workspace" ]; then mkdir -p workspace; else rmdir workspace 2>/dev/null; [ -e workspace ] || ln -s "$1" workspace; fi
+    if [ ! -e .config/gtk-3.0/bookmarks ]; then mkdir -p .config/gtk-3.0; echo "file://$HOME/workspace workspace" > .config/gtk-3.0/bookmarks; fi' sh "$work"
+  # 소켓은 상대쪽 그룹만 접속할 수 있다.
+  rm -rf /run/rb-apps /run/rb-open
+  install -d -o "$uid" -g app -m 2710 /run/rb-apps
+  install -d -o app -g "$gid" -m 2710 /run/rb-open
+  # 비밀번호 같은 설정이 넘어가지 않게 환경 변수는 필요한 것만 준다.
+  # shellcheck disable=SC2086
+  $as_dev env -i -C "$dev" HOME="$dev" USER=dev LOGNAME=dev SHELL=/bin/bash \
+    PATH="$dev/.local/bin:/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
+    LANGUAGE="${BROWSER_LANG:-ko}" DISPLAY=:1 XAUTHORITY=/run/rb-open/Xauthority XDG_RUNTIME_DIR=/tmp/runtime-dev \
+    __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa \
+    BROWSER=xdg-open WORKSPACE_DIR="$work" DEBUG="${DEBUG:-}" \
+    HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" NO_PROXY="${NO_PROXY:-}" \
+    sh -c 'umask 022; while :; do remote-browser apps; sleep 2; done' &
+  export APPS_READY=1
+}
+off() { case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in 0 | false | off | no) return 0 ;; esac; return 1; }
+# 앱은 명령을 실행할 수 있으므로 로그인을 끄면 함께 끈다.
+unset APPS_READY
+if [ $# -eq 0 ] && ! off "${APPS:-on}" && ! off "${AUTH:-on}"; then start_apps; fi
 
 # GPU 장치의 그룹 번호는 PC마다 달라서 실행할 때 확인한다.
 groups=$(id -g app)

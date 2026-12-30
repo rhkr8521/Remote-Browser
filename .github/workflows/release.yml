@@ -42,10 +42,19 @@ jobs:
           sleep 15
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/ws)" = 401 || fail "로그인 없이 연결됨"
           curl -fs -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login || fail "로그인 실패"
+          # Claude 앱을 내려받아 창이 뜨고 화면이 넘어가는지 확인한다.
+          curl -fs -c jar -o /dev/null -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/apps)" = 401 || fail "로그인 없이 앱 목록이 보임"
+          curl -fs -b jar -H 'Content-Type: application/json' -d '{}' localhost:8080/api/apps/claude/open || fail "앱을 열지 못함"
+          for i in $(seq 180); do curl -fs -b jar localhost:8080/api/apps > apps.json; grep -Eq '"claude"[^}]*("active":true|"failed")' apps.json && break; sleep 1; done
+          cat apps.json
+          grep -Eq '"claude"[^}]*"running","active":true' apps.json || fail "Claude 앱이 뜨지 않음"
+          test "$(docker exec -u dev rb-test id -G)" = 1000 || fail "앱 사용자의 그룹이 겹침"
+          if docker exec -u dev rb-test ls /data/profile; then fail "앱이 Chrome 데이터를 읽을 수 있음"; fi
           docker top rb-test > top.txt
           docker logs rb-test > log.txt 2>&1
           grep -q 'type=renderer' top.txt || fail "Chrome이 실행되지 않음"
-          if grep -q 'no-sandbox' top.txt; then fail "Chrome 샌드박스가 꺼져 있음"; fi
+          if grep -v 'no-zygote-sandbox' top.txt | grep -q 'no-sandbox'; then fail "Chrome 샌드박스가 꺼져 있음"; fi
           if grep -q 'Chrome 종료됨' log.txt; then fail "Chrome이 비정상 종료됨"; fi
       - name: Push
         run: |

@@ -98,7 +98,7 @@ func reply(w http.ResponseWriter, code int, v any) {
 }
 
 func (a *Auth) status(w http.ResponseWriter, r *http.Request) {
-	reply(w, 200, map[string]any{"auth": a.cfg.Auth, "ok": a.ok(r), "user": a.cfg.Username != ""})
+	reply(w, 200, map[string]any{"auth": a.cfg.Auth, "ok": a.ok(r), "user": a.cfg.Username != "", "apps": a.cfg.Apps})
 }
 
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {

@@ -19,11 +19,14 @@ services:
       ENCODER: ${ENCODER:-auto}
       CHROME_GPU: ${CHROME_GPU:-false}
       FPS: ${FPS:-60}
+      APPS: ${APPS:-true}
+      WORKSPACE_DIR: /workspace
       MAX_BITRATE: ${MAX_BITRATE:-12000}
       FORCE_HTTPS: ${FORCE_HTTPS:-false}
       TRUST_PROXY: ${TRUST_PROXY:-false}
     volumes:
       - data:/data
+      - ${WORKSPACE:-workspace}:/workspace
     shm_size: 1gb
     stop_grace_period: 15s
     security_opt:
@@ -31,4 +34,5 @@ services:
       - seccomp=unconfined
 
 volumes:
+  workspace:
   data:

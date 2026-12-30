@@ -29,6 +29,7 @@ type Config struct {
 	TrustProxy   bool
 	ChromeFlags  []string
 	ChromeGPU    bool
+	Apps         bool
 }
 
 func env(k, def string) string {
@@ -84,12 +85,15 @@ func loadConfig() *Config {
 		TrustProxy:   envBool("TRUST_PROXY", false),
 		ChromeFlags:  strings.Fields(env("CHROME_FLAGS", "")),
 		ChromeGPU:    envBool("CHROME_GPU", false),
+		Apps:         envBool("APPS", true),
 	}
 	for _, ip := range strings.Split(env("PUBLIC_IP", ""), ",") {
 		if ip = strings.TrimSpace(ip); ip != "" {
 			c.PublicIPs = append(c.PublicIPs, ip)
 		}
 	}
+	// 앱은 명령을 실행할 수 있으므로 로그인 없이는 열어 주지 않는다.
+	c.Apps = c.Apps && c.Auth && os.Getenv("APPS_READY") == "1"
 	if f := env("PASSWORD_FILE", ""); f != "" {
 		b, err := os.ReadFile(f)
 		if err != nil {

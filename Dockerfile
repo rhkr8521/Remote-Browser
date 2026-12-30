@@ -14,23 +14,35 @@ RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/so
     gpu=""; if [ "$arch" = amd64 ]; then gpu="intel-media-va-driver-non-free i965-va-driver"; fi; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl tini util-linux tzdata \
+      git openssh-client ripgrep jq less nano unzip procps python3 \
+      dbus gnome-keyring libnotify4 libsecret-1-0 libglib2.0-bin libpipewire-0.3-0 libatspi2.0-0 libxtst6 libgbm1 libxcb-dri3-0 \
+      xdg-desktop-portal xdg-desktop-portal-gtk bubblewrap socat \
       xvfb tigervnc-standalone-server openbox x11-xserver-utils x11-xkb-utils xkb-data xclip \
       pulseaudio libyuv0 \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
       gstreamer1.0-pulseaudio gstreamer1.0-x mesa-va-drivers $gpu \
       fonts-noto-cjk fonts-noto-color-emoji fonts-liberation; \
     curl -fsSL -o /usr/share/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub; \
+    curl -fsSL -o /usr/share/keyrings/claude-desktop.asc https://downloads.claude.ai/claude-desktop/key.asc; \
     curl -fsSL -o /tmp/chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_${arch}.deb"; \
     apt-get install -y --no-install-recommends /tmp/chrome.deb; \
     dpkg --purge google-chrome-stable; \
     rm -rf /opt/google /tmp/chrome.deb /var/lib/apt/lists/* /etc/apt/sources.list.d/google-chrome*; \
-    mkdir -p /opt; useradd -m -u 1000 app
+    mkdir -p /opt
 FROM base
+# app은 서버와 Chrome, dev는 Claude 앱을 실행한다. 번호가 겹치면 서로 읽을 수 있다.
+RUN set -e; groupadd -g 64000 app; useradd -m -u 64000 -g app app; \
+    groupadd -g 1000 dev; useradd -M -d /data/dev -s /bin/bash -u 1000 -g dev dev; \
+    install -d -o dev -g dev /workspace
 COPY docker/openbox.xml /etc/remote-browser/openbox.xml
 COPY docker/chrome-policy.json /etc/opt/chrome/policies/managed/remote-browser.json
-COPY docker/chrome.list docker/chrome-apt.conf /etc/remote-browser/
+COPY docker/chrome.list docker/chrome-apt.conf docker/claude.list /etc/remote-browser/
 COPY docker/chrome-update.sh /usr/local/bin/chrome-update
 COPY docker/google-chrome-stable /usr/local/bin/google-chrome-stable
+COPY docker/claude-update.sh /usr/local/bin/claude-update
+COPY docker/run-claude.sh /usr/local/bin/run-claude
+COPY docker/claude-desktop.sh /usr/local/bin/claude-desktop
+COPY docker/xdg-open.sh /usr/local/bin/xdg-open
 COPY docker/entrypoint.sh /entrypoint.sh
 COPY --from=build /remote-browser /usr/local/bin/remote-browser
 

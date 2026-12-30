@@ -266,3 +266,46 @@ func TestCPUTimes(t *testing.T) {
 		t.Fatalf("busy=%d total=%d", b, n)
 	}
 }
+
+func TestCheckLink(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://claude.ai/oauth?x=1&y=2\n": "chrome", "http://localhost:4123/callback": "chrome", "claude://login/google-auth?code=1": "app",
+		"file:///etc/passwd": "", "--no-sandbox": "", "javascript:alert(1)": "", "chrome://settings": "", "https://": "", "claude:": "", "": "",
+	} {
+		_, app, ok := checkLink(in)
+		if got := map[bool]string{true: map[bool]string{true: "app", false: "chrome"}[app]}[ok]; got != want {
+			t.Errorf("checkLink(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestAppsNeedLogin(t *testing.T) {
+	a := newAuth(&Config{Auth: true, Apps: true, Password: "x"})
+	h := (&Server{cfg: a.cfg, auth: a}).routes()
+	call := func(method, path, ctype, token string) int {
+		r := httptest.NewRequest(method, path, strings.NewReader("{}"))
+		r.Header.Set("Content-Type", ctype)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	a.sessions["tok"] = time.Now().Add(time.Hour)
+	for _, c := range []struct {
+		method, path, ctype, token string
+		want                       int
+	}{
+		{"GET", "/api/apps", "", "", 401},
+		{"POST", "/api/apps/claude/open", "application/json", "", 401},
+		{"POST", "/api/apps/claude/open", "text/plain", "tok", 415},
+		{"POST", "/api/apps/other/open", "application/json", "tok", 404},
+	} {
+		if got := call(c.method, c.path, c.ctype, c.token); got != c.want {
+			t.Errorf("%s %s = %d, 기대 %d", c.method, c.path, got, c.want)
+		}
+	}
+	a.cfg.Apps = false
+	if got := call("GET", "/api/apps", "", "tok"); got != 404 {
+		t.Errorf("꺼 두었는데 %d", got)
+	}
+}

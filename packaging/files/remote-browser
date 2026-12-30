@@ -20,8 +20,9 @@ usage() {
   password   비밀번호 바꾸기
   gpu on|off Chrome 화면을 GPU로 그리기 켜기/끄기 (Intel/AMD, 큰 창에 효과적)
   nvidia     NVIDIA 그래픽카드를 쓰는 데 필요한 도구 설치
+  workspace  Claude가 다룰 서버 폴더 연결 (예: workspace /home/me/projects, 끊기: off)
   config     설정 파일 편집
-  reset      방문 기록, 로그인 상태 등 브라우저 데이터 모두 삭제
+  reset      방문 기록, 로그인 상태, Claude와 기본 작업 폴더까지 모두 삭제
 EOF
 }
 
@@ -248,10 +249,48 @@ cmd_gpu() {
   fi
 }
 
+# 앱에 통째로 내주면 서버를 장악할 수 있는 폴더는 거절한다. 이유를 출력하면 거절이다.
+workspace_problem() {
+  case "$1" in
+    / | /home | /var | /opt | /srv | /mnt | /media | /usr | /usr/* | /etc | /etc/* | /root | /root/* | /boot | /boot/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/* | /run | /run/* | /bin | /bin/* | /sbin | /sbin/* | /lib* | /var/lib | /var/lib/docker*)
+      echo "시스템 폴더는 연결할 수 없습니다: $1"; return ;;
+    *[,:\"]*) echo "폴더 이름에 쉼표, 콜론, 따옴표가 있으면 연결할 수 없습니다: $1"; return ;;
+  esac
+  if grep -qxF -- "$1" <<<"$(getent passwd | cut -d: -f6)"; then
+    echo "홈 폴더 전체는 SSH 키 같은 개인 파일이 있어 연결할 수 없습니다. 그 안의 프로젝트 폴더를 지정하세요: $1"
+  fi
+}
+
+cmd_workspace() {
+  need_root workspace
+  need_conf
+  local dir why
+  case "${1:-}" in
+    "") echo "연결한 서버 폴더: $(get WORKSPACE "없음 (컨테이너의 전용 폴더 사용)")"
+        echo "바꾸려면: sudo remote-browser workspace <폴더> (끊기: off)"; return ;;
+    off) dir="" ;;
+    *)
+      dir=$(realpath -e -- "$1" 2>/dev/null) && [ -d "$dir" ] || die "폴더를 찾지 못했습니다: $1"
+      why=$(workspace_problem "$dir")
+      [ -z "$why" ] || die "$why"
+      if [ "$(stat -c %u "$dir")" = 0 ]; then
+        echo "주의: 이 폴더의 주인이 root라서 Claude가 파일을 고치지 못할 수 있습니다."
+      fi ;;
+  esac
+  put WORKSPACE "$dir"
+  if [ -n "$dir" ]; then echo "Claude가 이 폴더의 파일을 읽고 고칠 수 있습니다: $dir"
+  else echo "서버 폴더 연결을 끊었습니다. 폴더의 파일은 그대로 있습니다."; fi
+  if systemctl is-active --quiet "$SERVICE"; then
+    systemctl restart --no-block "$SERVICE"
+    sleep 1
+    wait_ready
+  fi
+}
+
 cmd_reset() {
   need_root reset
   local a
-  read -rp "브라우저의 모든 데이터(방문 기록, 로그인 상태)를 지웁니다. 되돌릴 수 없습니다. 계속할까요? [y/N] " a
+  read -rp "브라우저 데이터(방문 기록, 로그인 상태)와 Claude, 기본 작업 폴더의 파일을 모두 지웁니다. 연결한 서버 폴더는 그대로 둡니다. 되돌릴 수 없습니다. 계속할까요? [y/N] " a
   [[ $a = [yY] ]] || die "취소했습니다."
   systemctl stop "$SERVICE"
   docker volume rm "$NAME" >/dev/null 2>&1 || true
@@ -274,6 +313,14 @@ cmd_run() {
     -p "$port:$port/tcp" -p "$port:$port/udp")
   if [ "$(get GPU auto)" != off ] && compgen -G '/dev/dri/renderD*' >/dev/null; then
     args+=(--device /dev/dri)
+  fi
+  local ws why
+  ws=$(get WORKSPACE)
+  if [ -n "$ws" ]; then
+    # 설정 파일을 직접 고친 경우도 같은 기준으로 확인한다.
+    ws=$(realpath -e -- "$ws" 2>/dev/null) && [ -d "$ws" ] && why=$(workspace_problem "$ws") || why="폴더를 찾지 못했습니다: $(get WORKSPACE)"
+    if [ -z "$why" ]; then args+=(--mount "type=bind,src=$ws,dst=/workspace" -e WORKSPACE_DIR=/workspace)
+    else echo "서버 폴더를 연결하지 않고 시작합니다. $why"; fi
   fi
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   if [ "$(get GPU auto)" != off ] && nvidia_driver; then
@@ -302,6 +349,7 @@ case "${1:-}" in
   logs) exec journalctl -u "$SERVICE" -o cat -n 100 -f ;;
   password) cmd_password ;;
   gpu) cmd_gpu "${2:-}" ;;
+  workspace) cmd_workspace "${2:-}" ;;
   config) need_root config; need_conf; "${EDITOR:-nano}" "$CONF"; echo "적용하려면: sudo remote-browser restart" ;;
   nvidia) cmd_nvidia ;;
   reset) cmd_reset ;;

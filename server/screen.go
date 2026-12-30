@@ -1,0 +1,75 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// Screen은 가상 화면 하나다. Chrome과 앱이 하나씩 쓴다.
+type Screen struct {
+	id, display string
+	output      string // 가상 화면의 출력 이름
+	w, h, hz    int
+	input       *Input
+	full        atomic.Bool // 맨 앞 창이 전체 화면인지
+	visible     atomic.Bool // 보이는 창이 있는지
+	cursor      atomic.Pointer[cursorMsg]
+}
+
+func (sc *Screen) env() []string { return append(mesaEnv(), "DISPLAY="+sc.display) }
+
+func (sc *Screen) cmd(name string, args ...string) *exec.Cmd {
+	c := exec.Command(name, args...)
+	c.Env = sc.env()
+	return c
+}
+
+// clean은 컨테이너를 다시 시작했을 때 남아 있는 잠금 파일을 지운다.
+func (sc *Screen) clean() {
+	num := strings.TrimPrefix(sc.display, ":")
+	os.Remove("/tmp/.X" + num + "-lock")
+	os.Remove("/tmp/.X11-unix/X" + num)
+}
+
+func (sc *Screen) ready(tries int) bool {
+	for range tries {
+		time.Sleep(100 * time.Millisecond)
+		if sc.cmd("xset", "q").Run() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (sc *Screen) setup(w, h, hz int) {
+	sc.cmd("setxkbmap", "us").Run()
+	sc.cmd("xset", "r", "off").Run() // 키 반복은 사용자 쪽 키보드가 만든다
+	sc.cmd("xset", "s", "off").Run()
+	sc.resize(w, h, hz)
+}
+
+// resize는 실제로 적용된 크기를 돌려준다. H.264 때문에 가로세로는 짝수여야 한다.
+func (sc *Screen) resize(w, h, hz int) bool {
+	if w == sc.w && h == sc.h && hz == sc.hz {
+		return false
+	}
+	line := modeline(w, h, hz)
+	mode := line[0]
+	sc.cmd("xrandr", append([]string{"--newmode"}, line...)...).Run()
+	sc.cmd("xrandr", "--addmode", sc.output, mode).Run()
+	if out, err := sc.cmd("xrandr", "--output", sc.output, "--mode", mode).CombinedOutput(); err != nil {
+		log.Printf("화면 크기 %s 변경 실패: %s", mode, strings.TrimSpace(string(out)))
+		return false
+	}
+	sc.w, sc.h, sc.hz = w, h, hz
+	return true
+}
+
+func xvfb(display, xauth string) []string {
+	return []string{"Xvfb", display, "-screen", "0", fmt.Sprintf("%dx%dx24", maxW, maxH), "-nolisten", "tcp", "-noreset", "-auth", xauth}
+}

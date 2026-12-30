@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"fmt"
 	"log"
 	"os"
@@ -21,25 +22,23 @@ type Desktop struct {
 	mu       sync.Mutex
 	procs    map[string]*exec.Cmd
 	stopping bool
-	w, h, hz int
-	output   string // 가상 화면의 출력 이름
+	screen   *Screen
 	node     string // Chrome이 그릴 때 쓰는 GPU 장치. 비어 있으면 CPU로 그린다
 	gpuNote  string // GPU로 그리지 못하는 이유
 }
 
-func (d *Desktop) keep(name string, args ...string) {
-	d.keepFunc(name, func() []string { return args })
+func (d *Desktop) keep(sc *Screen, name string, args ...string) {
+	d.keepFunc(sc, name, func() []string { return args })
 }
 
 // keepFunc은 다시 시작할 때마다 명령을 새로 만든다.
-func (d *Desktop) keepFunc(name string, command func() []string) {
+func (d *Desktop) keepFunc(sc *Screen, name string, command func() []string) {
 	go func() {
 		for {
 			start := time.Now()
 			args := command()
-			cmd := exec.Command(args[0], args[1:]...)
+			cmd := sc.cmd(args[0], args[1:]...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			cmd.Env = mesaEnv()
 			if os.Getenv("DEBUG") != "" {
 				cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 			}
@@ -62,7 +61,7 @@ func (d *Desktop) keepFunc(name string, command func() []string) {
 				return
 			}
 			log.Printf("%s 종료됨 (%v), 다시 시작합니다", name, err)
-			if name == screenProc {
+			if name == screenProc || name == appScreenProc {
 				log.Fatal("가상 화면이 종료되어 컨테이너를 다시 시작합니다")
 			}
 			if time.Since(start) < 5*time.Second {
@@ -78,7 +77,7 @@ func mesaEnv() []string {
 	return append(os.Environ(), "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json", "__GLX_VENDOR_LIBRARY_NAME=mesa")
 }
 
-const screenProc = "가상 화면"
+const screenProc, appScreenProc = "가상 화면", "앱 화면"
 
 // renderNode는 Chrome이 그리는 데 쓸 GPU를 찾는다. NVIDIA 드라이버는 가상 화면과
 // 버퍼를 나눠 쓰지 못하므로 뺀다.
@@ -102,48 +101,62 @@ var renderNode = sync.OnceValue(func() string {
 func gpuScreen(display, node string) []string {
 	sock := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "screen.sock")
 	return []string{"Xvnc", display, "-geometry", fmt.Sprintf("%dx%d", maxW, maxH), "-depth", "24", "-rendernode", node,
-		"-SecurityTypes", "VncAuth", "-rfbport", "-1", "-rfbunixpath", sock, "-nolisten", "tcp", "-noreset", "-ac"}
-}
-
-func screenReady(tries int) bool {
-	for range tries {
-		time.Sleep(100 * time.Millisecond)
-		if exec.Command("xset", "q").Run() == nil {
-			return true
-		}
-	}
-	return false
+		"-SecurityTypes", "VncAuth", "-rfbport", "-1", "-rfbunixpath", sock, "-nolisten", "tcp", "-noreset", "-auth", os.Getenv("XAUTHORITY")}
 }
 
 // works는 가상 화면이 뜨는지 미리 한 번 실행해 본다.
-func works(screen []string) bool {
-	cmd := exec.Command(screen[0], screen[1:]...)
-	cmd.Env = mesaEnv()
+func works(sc *Screen, server []string) bool {
+	cmd := sc.cmd(server[0], server[1:]...)
 	if cmd.Start() != nil {
 		return false
 	}
-	ok := screenReady(50)
+	ok := sc.ready(50)
 	cmd.Process.Signal(syscall.SIGTERM)
 	cmd.Wait()
 	return ok
 }
 
-func startDesktop(cfg *Config, fps int) (*Desktop, error) {
-	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}}
-	display := os.Getenv("DISPLAY")
-	num := strings.TrimPrefix(display, ":")
-	os.Remove("/tmp/.X" + num + "-lock")
-	sock := "/tmp/.X11-unix/X" + num
-	os.Remove(sock)
+// writeXauth는 가상 화면에 붙을 때 필요한 키를 만든다. 서버는 두 화면의 키를 모두 갖고,
+// 앱은 앱 화면의 키만 받으므로 Chrome 화면을 보거나 키를 입력할 수 없다.
+func writeXauth(apps bool) error {
+	host, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	entry := func(num string) []byte {
+		key := make([]byte, 16)
+		rand.Read(key)
+		b := []byte{1, 0} // 256: 같은 컴퓨터
+		for _, f := range []string{host, num, "MIT-MAGIC-COOKIE-1", string(key)} {
+			b = append(append(b, byte(len(f)>>8), byte(len(f))), f...)
+		}
+		return b
+	}
+	mine, app := entry(strings.TrimPrefix(os.Getenv("DISPLAY"), ":")), entry(strings.TrimPrefix(appDisplay, ":"))
+	path := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "Xauthority")
+	os.Setenv("XAUTHORITY", path)
+	if apps {
+		if err := os.WriteFile(appXauth, app, 0o640); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, append(mine, app...), 0o600)
+}
 
-	screen := []string{"Xvfb", display, "-screen", "0", fmt.Sprintf("%dx%dx24", maxW, maxH), "-nolisten", "tcp", "-noreset", "-ac"}
-	d.output = "screen"
+func startDesktop(cfg *Config, fps int) (*Desktop, error) {
+	sc := &Screen{id: "chrome", display: os.Getenv("DISPLAY"), output: "screen"}
+	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}, screen: sc}
+	sc.clean()
+	if err := writeXauth(cfg.Apps); err != nil {
+		return nil, fmt.Errorf("화면 접근 키를 만들 수 없습니다: %w", err)
+	}
+	server := xvfb(sc.display, os.Getenv("XAUTHORITY"))
 	if cfg.ChromeGPU {
 		if d.node = renderNode(); d.node == "" {
 			d.gpuNote = "nodevice"
 			log.Print("Chrome 그리기에 쓸 수 있는 Intel/AMD GPU가 없어 CPU로 그립니다")
-		} else if gpu := gpuScreen(display, d.node); works(gpu) {
-			screen, d.output = gpu, "VNC-0"
+		} else if gpu := gpuScreen(sc.display, d.node); works(sc, gpu) {
+			server, sc.output = gpu, "VNC-0"
 		} else {
 			d.node, d.gpuNote = "", "failed"
 			log.Print("GPU 가상 화면을 시작할 수 없어 CPU로 그립니다")
@@ -152,23 +165,39 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 	if !cfg.ChromeGPU && renderNode() != "" {
 		d.gpuNote = "off"
 	}
-	d.keep(screenProc, screen...)
-	if !screenReady(100) {
+	d.keep(sc, screenProc, server...)
+	if !sc.ready(100) {
 		return nil, fmt.Errorf("가상 화면이 시작되지 않았습니다")
 	}
-	exec.Command("setxkbmap", "us").Run()
-	exec.Command("xset", "r", "off").Run() // 키 반복은 사용자 쪽 키보드가 만든다
-	exec.Command("xset", "s", "off").Run()
-	d.resize(1920, 1080, fps)
+	sc.setup(1920, 1080, fps)
 
-	d.keep("PulseAudio", "pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--log-level=error",
+	d.keep(sc, "PulseAudio", "pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--log-level=error",
 		"-L", "module-native-protocol-unix", "-L", "module-null-sink sink_name=out rate=48000 channels=2", "-L", "module-always-sink")
-	d.keep("openbox", "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
+	d.keep(sc, "openbox", "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
 	return d, nil
 }
 
+// startAppScreen은 앱을 처음 열 때 앱 전용 화면을 만든다. 쓰지 않으면 메모리를 쓰지 않는다.
+func (d *Desktop) startAppScreen() (*Screen, error) {
+	sc := &Screen{id: "claude", display: appDisplay, output: "screen"}
+	if d.pid(appScreenProc) == 0 {
+		sc.clean()
+		d.keep(sc, appScreenProc, xvfb(appDisplay, os.Getenv("XAUTHORITY"))...)
+	}
+	if !sc.ready(100) {
+		return nil, fmt.Errorf("가상 화면이 시작되지 않았습니다")
+	}
+	sc.setup(1920, 1080, 60)
+	if d.pid("앱 openbox") == 0 {
+		d.keep(sc, "앱 openbox", "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
+	}
+	return sc, nil
+}
+
+func (d *Desktop) profile() string { return filepath.Join(d.cfg.DataDir, "profile") }
+
 func (d *Desktop) startChrome() {
-	profile := filepath.Join(d.cfg.DataDir, "profile")
+	profile := d.profile()
 	// 컨테이너를 새로 만들면 호스트 이름이 바뀌어 이전 잠금 파일이 실행을 막는다.
 	for _, f := range []string{"SingletonLock", "SingletonSocket", "SingletonCookie"} {
 		os.Remove(filepath.Join(profile, f))
@@ -190,7 +219,7 @@ func (d *Desktop) startChrome() {
 	if syscall.Statfs("/dev/shm", &fs) == nil && uint64(fs.Blocks)*uint64(fs.Bsize) < 512<<20 {
 		args = append(args, "--disable-dev-shm-usage")
 	}
-	d.keepFunc("Chrome", func() []string {
+	d.keepFunc(d.screen, "Chrome", func() []string {
 		all := slices.Clone(args)
 		d.mu.Lock()
 		if d.node != "" {
@@ -213,7 +242,7 @@ func (d *Desktop) checkGPU() {
 	// GPU를 잠깐 열었다가 포기하기도 하므로 5초 이어져야 인정한다.
 	for tries, ok := 0, 0; tries < 30; {
 		time.Sleep(time.Second)
-		p := drawProcess()
+		p := drawProcess("chrome/chrome")
 		if p != "" {
 			tries++ // Chrome이 뜬 뒤부터 센다
 		}
@@ -242,10 +271,10 @@ func (d *Desktop) checkGPU() {
 // 영상이 오류로 멈추므로, 그대로 두는 것보다 CPU로 그리는 편이 낫다.
 func (d *Desktop) watchGPU() {
 	var crashes []time.Time
-	chrome, last := d.pid("Chrome"), drawProcess()
+	chrome, last := d.pid("Chrome"), drawProcess("chrome/chrome")
 	for {
 		time.Sleep(time.Second)
-		pid, p := d.pid("Chrome"), drawProcess()
+		pid, p := d.pid("Chrome"), drawProcess("chrome/chrome")
 		if pid != chrome { // Chrome 전체가 다시 시작된 것은 GPU 문제가 아니다
 			chrome, last = pid, p
 			continue
@@ -281,23 +310,6 @@ func (d *Desktop) drawInfo() (maker, note string) {
 		maker = gpuMaker(d.node)
 	}
 	return maker, d.gpuNote
-}
-
-// resize는 실제로 적용된 크기를 돌려준다. H.264 때문에 가로세로는 짝수여야 한다.
-func (d *Desktop) resize(w, h, hz int) bool {
-	if w == d.w && h == d.h && hz == d.hz {
-		return false
-	}
-	line := modeline(w, h, hz)
-	mode := line[0]
-	exec.Command("xrandr", append([]string{"--newmode"}, line...)...).Run()
-	exec.Command("xrandr", "--addmode", d.output, mode).Run()
-	if out, err := exec.Command("xrandr", "--output", d.output, "--mode", mode).CombinedOutput(); err != nil {
-		log.Printf("화면 크기 %s 변경 실패: %s", mode, strings.TrimSpace(string(out)))
-		return false
-	}
-	d.w, d.h, d.hz = w, h, hz
-	return true
 }
 
 // modeline은 주사율이 정확히 hz가 되는 화면 모드를 만든다. Chrome은 이 주사율에

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -27,11 +28,14 @@ type Server struct {
 	auth    *Auth
 	stream  *Streamer
 	desktop *Desktop
-	input   *Input
+	screen  atomic.Pointer[Screen] // 지금 보내는 화면. 바꿀 때는 resize를 잡는다
+
+	appMu   sync.Mutex
+	app     *Screen // 앱 화면. 처음 열 때 만든다
+	wantApp atomic.Bool
 
 	mu      sync.Mutex
 	clients map[*Client]struct{}
-	cursor  *cursorMsg
 	drawn   drawCounter
 	health  Monitor
 
@@ -81,6 +85,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "apps" {
+		runAppHost()
+	}
+	if len(os.Args) > 2 && os.Args[1] == "open" {
+		if err := openLink(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	gstInit()
 	if len(os.Args) > 1 && os.Args[1] == "bench" {
 		p := chooseEncoder(env("ENCODER", "auto"), envInt("FPS", 60, 5, 120))
@@ -109,24 +122,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	input, err := newInput()
-	if err != nil {
-		log.Fatalf("입력 장치 오류: %v", err)
-	}
 	web, media := splitListener(ln, tlsCfg)
 	stream, err := newStreamer(cfg, profile, udp, media)
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, input: input, clients: map[*Client]struct{}{}}
+	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, clients: map[*Client]struct{}{}}
 	s.resetLimits()
 	s.auth.onLogout = s.kick
-	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }, func(t time.Time) { screenChanged(); s.drawn.tick(t) }, s.onFullscreen); err != nil {
+	s.screen.Store(desktop.screen)
+	if err := s.watch(desktop.screen); err != nil {
 		log.Fatalf("X 이벤트 오류: %v", err)
 	}
 	stream.start()
 	go s.monitor()
 	desktop.startChrome()
+	if cfg.Apps {
+		go s.listenOpen()
+	}
 
 	httpSrv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(quiet{}, "", 0)}
 	go func() { log.Fatal(httpSrv.Serve(web)) }()
@@ -139,7 +152,13 @@ func main() {
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	<-sig
 	log.Print("종료 중...")
+	var wg sync.WaitGroup
+	if cfg.Apps {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.stopApp() }()
+	}
 	desktop.stop()
+	wg.Wait()
 }
 
 // 자체 서명 인증서 때문에 생기는 TLS 핸드셰이크 로그는 버린다.
@@ -156,6 +175,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/login", s.auth.login)
 	mux.HandleFunc("POST /api/logout", s.auth.logout)
 	mux.HandleFunc("GET /ws", s.serveWS)
+	mux.HandleFunc("GET /api/apps", s.appRoute(s.listApps))
+	mux.HandleFunc("POST /api/apps/{id}/{action}", s.appRoute(s.appAction))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.ForceHTTPS && !isHTTPS(r, s.cfg) && r.URL.Path != "/healthz" {
 			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
@@ -187,8 +208,10 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		keys: map[byte]bool{}, btns: map[byte]bool{}}
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
-	if s.cursor != nil {
-		c.send <- *s.cursor
+	sc := s.screen.Load()
+	c.send <- map[string]any{"t": "app", "id": sc.id}
+	if m := sc.cursor.Load(); m != nil {
+		c.send <- *m
 	}
 	s.mu.Unlock()
 	go c.writeLoop()
@@ -247,10 +270,10 @@ func (c *Client) readLoop() {
 // 연결이 끊긴 순간 누르고 있던 키와 버튼이 눌린 채로 남지 않게 한다.
 func (c *Client) releaseAll() {
 	for k := range c.keys {
-		c.srv.input.key(k, false)
+		c.srv.screen.Load().input.key(k, false)
 	}
 	for b := range c.btns {
-		c.srv.input.button(b, false)
+		c.srv.screen.Load().input.button(b, false)
 	}
 	clear(c.keys)
 	clear(c.btns)
@@ -269,6 +292,7 @@ func (c *Client) cleanup() {
 
 func (c *Client) handle(m *message) {
 	s := c.srv
+	input := s.screen.Load().input
 	switch m.T {
 	case "offer":
 		if c.peer != nil {
@@ -289,41 +313,41 @@ func (c *Client) handle(m *message) {
 		}
 		c.peer = p
 		s.resize.Lock()
-		c.push(map[string]any{"t": "answer", "sdp": sdp, "w": s.desktop.w, "h": s.desktop.h})
+		c.push(map[string]any{"t": "answer", "sdp": sdp, "w": s.screen.Load().w, "h": s.screen.Load().h})
 		s.resize.Unlock()
 	case "size":
 		s.setSize(m.W, m.H)
 	case "m":
-		s.input.move(int(m.X), int(m.Y))
+		input.move(int(m.X), int(m.Y))
 	case "b":
 		b, ok := map[int]byte{0: 1, 1: 2, 2: 3, 3: 8, 4: 9}[m.B]
 		if !ok || (!m.D && !c.btns[b]) {
 			return
 		}
-		s.input.move(int(m.X), int(m.Y))
-		s.input.button(b, m.D)
+		input.move(int(m.X), int(m.Y))
+		input.button(b, m.D)
 		if m.D {
 			c.btns[b] = true
 		} else {
 			delete(c.btns, b)
 		}
 	case "w":
-		s.input.wheel(int(m.X), int(m.Y))
+		input.wheel(int(m.X), int(m.Y))
 	case "k":
 		k, ok := keycodes[m.C]
 		if !ok || (!m.D && !c.keys[k]) {
 			return
 		}
-		s.input.key(k, m.D)
+		input.key(k, m.D)
 		if m.D {
 			c.keys[k] = true
 		} else {
 			delete(c.keys, k)
 		}
 	case "x":
-		s.input.text(m.S)
+		input.text(m.S)
 	case "paste":
-		s.input.paste(m.S)
+		input.paste(m.S)
 	case "up":
 		c.releaseAll()
 	case "stat":
@@ -346,7 +370,7 @@ func (s *Server) setSize(w, h int) {
 // applySize는 화면을 사용자의 창 크기에 맞춘다. 서버가 느리면 Chrome의 크기는
 // 그대로 두고 보내는 영상만 줄인다. resize를 잡고 불러야 한다.
 func (s *Server) applySize() {
-	d := s.desktop
+	d := s.screen.Load()
 	w, h := fitSize(s.wantW, s.wantH, maxW*maxH)
 	if s.shrunk {
 		w, h = fitSize(w, h, s.limit.pixels)
@@ -367,6 +391,7 @@ func (s *Server) applySize() {
 		}
 		s.outW, s.outH = fitSize(d.w, d.h, pixels)
 		s.outFast = fast
+		s.stream.display = d.display
 		s.stream.setOutput(s.outW, s.outH, d.hz, s.outFast)
 	})
 	s.stream.needKey.Store(true)
@@ -377,7 +402,7 @@ func (s *Server) applySize() {
 func (s *Server) stat() map[string]any {
 	h, enc := s.health.get(), s.stream.enc.Load()
 	s.resize.Lock()
-	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.outW < min(maxW, s.wantW)&^1
+	hz, limited := s.screen.Load().hz, s.screen.Load().hz < s.cfg.FPS || s.outW < min(maxW, s.wantW)&^1
 	s.resize.Unlock()
 	drawGPU, drawNote := s.desktop.drawInfo()
 	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware, "encGPU": enc.maker(), "gpuNote": s.stream.profile.GPUNote,
@@ -419,11 +444,32 @@ func (s *Server) broadcast(v any) {
 	}
 }
 
-func (s *Server) onCursor(m cursorMsg) {
-	s.mu.Lock()
-	s.cursor = &m
-	s.mu.Unlock()
-	s.broadcast(m)
+// watch는 화면에 입력 장치를 붙이고 변화를 지켜본다. 보이지 않는 화면의 변화는 보내지 않는다.
+func (s *Server) watch(sc *Screen) (err error) {
+	if sc.input, err = newInput(sc); err != nil {
+		return err
+	}
+	active := func() bool { return s.screen.Load() == sc }
+	return watchX(sc, func(m cursorMsg) {
+		sc.cursor.Store(&m)
+		if active() {
+			s.broadcast(m)
+		}
+	}, func(t string) {
+		if active() {
+			s.broadcast(map[string]any{"t": "clip", "s": t})
+		}
+	}, func(t time.Time) {
+		if active() {
+			screenChanged()
+			s.drawn.tick(t)
+		}
+	}, func(on bool) {
+		sc.full.Store(on)
+		if active() {
+			s.onFullscreen(on)
+		}
+	}, func(on bool) { s.onWindows(sc, on) })
 }
 
 // kick은 로그아웃한 세션의 화면 연결을 바로 끊는다.

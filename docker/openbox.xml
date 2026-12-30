@@ -16,5 +16,6 @@
   <applications>
     <application class="*"><decor>no</decor></application>
     <application class="Google-chrome" type="normal" role="browser"><maximized>yes</maximized></application>
+    <application class="*laude*" type="normal"><maximized>yes</maximized></application>
   </applications>
 </openbox_config>

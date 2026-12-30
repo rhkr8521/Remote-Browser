@@ -203,10 +203,10 @@ func cpuTimes(stat string) (busy, total uint64) {
 }
 
 // drawProcess는 화면을 그리는 Chrome GPU 프로세스의 /proc 경로다.
-func drawProcess() string {
+func drawProcess(app string) string {
 	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 	for _, p := range procs {
-		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "--type=gpu-process") {
+		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "--type=gpu-process") && strings.Contains(string(b), "/"+app) {
 			return filepath.Dir(p)
 		}
 	}
@@ -337,7 +337,7 @@ func (s *Server) monitor() {
 			continue
 		}
 		if seen%10 == 0 {
-			if p := drawProcess(); p != proc {
+			if p := drawProcess(map[bool]string{true: "chrome/chrome", false: "claude-desktop"}[s.screen.Load() == s.desktop.screen]); p != proc {
 				proc, ticks = p, map[string]int{}
 			}
 			gpu = usesGPU(proc)

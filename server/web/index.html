@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Remote Browser</title>
+<title>Chrome</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="style.css">
@@ -24,11 +24,14 @@
   <video id="video" autoplay playsinline></video>
   <textarea id="keys" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Remote keyboard"></textarea>
   <div id="notice" role="status"></div>
+  <div id="toast" role="status"></div>
   <button id="unmute" hidden data-t="unmute"></button>
   <dl id="stats" hidden></dl>
   <nav id="bar">
     <button id="b-full" data-t="full"></button>
     <span id="vol"><button id="b-mute"></button><input id="volume" type="range" min="0" max="100" step="1"></span>
+    <button id="b-apps" aria-haspopup="true" aria-expanded="false" hidden></button>
+    <div id="apps" hidden></div>
     <button id="b-stats" data-t="stats"></button>
     <button id="b-logout" data-t="logout" hidden></button>
   </nav>

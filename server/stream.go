@@ -39,6 +39,7 @@ type Streamer struct {
 
 	captureMu       sync.Mutex // 화면 캡처 중이거나 크기를 바꾸는 동안 잡는다
 	outW, outH, fps int        // 보내는 영상의 크기와 목표 프레임. captureMu로 지킨다
+	display         string     // 캡처할 화면. captureMu로 지킨다
 	enc             atomic.Pointer[Encoder]
 	hold            atomic.Int32
 	needKey         atomic.Bool
@@ -152,7 +153,7 @@ func (s *Streamer) captureVideo(pack rtp.Packetizer) error {
 	defer s.captureMu.Unlock()
 	kbps := s.targetKbps()
 	enc := s.enc.Load()
-	src := fmt.Sprintf("ximagesrc name=screen use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.fps)
+	src := fmt.Sprintf("ximagesrc name=screen display-name=%s use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.display, s.fps)
 	p, err := NewPipeline(enc.pipeline(src, s.outW, s.outH, kbps))
 	if err != nil {
 		return err
