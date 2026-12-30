@@ -46,7 +46,12 @@ docker compose up -d
 
 ### GPU 사용 (선택)
 
-apt로 설치하면 Intel/AMD GPU를 자동으로 연결합니다. 시작할 때 속도를 재서 60fps를 낼 수 있을 때만 사용합니다. Compose에서는 다음과 같이 실행합니다.
+apt로 설치하면 GPU를 자동으로 연결해 영상 인코딩에 씁니다. 시작할 때 속도를 재서 60fps를 낼 수 있을 때만 쓰고, 쓰지 않으면 그 이유를 **디버그 정보**에 표시합니다. 느려도 GPU를 쓰려면 설정에서 `ENCODER=vaapi`(NVIDIA는 `nvenc`)로 바꾸세요. 그만큼 영상 해상도가 낮아집니다.
+
+- **Intel, AMD:** 따로 할 일이 없습니다.
+- **NVIDIA:** 서버에 NVIDIA 드라이버와 [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)을 설치한 뒤 `sudo remote-browser restart`를 실행하세요.
+
+Compose에서 Intel, AMD GPU는 다음과 같이 연결합니다.
 
 ```bash
 docker compose -f compose.yml -f compose.gpu.yml up -d
@@ -61,7 +66,7 @@ docker compose -f compose.yml -f compose.gpu.yml up -d
 
 ## 사용법
 
-- 화면 아래 가운데의 초록색 선에 마우스를 올리면 전체 화면, 디버그 정보, 로그아웃 버튼이 나옵니다.
+- 화면 아래 가운데의 초록색 선에 마우스를 올리면 전체 화면, 소리 조절, 디버그 정보, 로그아웃 버튼이 나옵니다. 소리 크기는 내 브라우저에서만 바뀝니다.
 - **디버그 정보**에서 화질, fps, GPU 가속 여부, 서버 CPU, 네트워크 상태를 볼 수 있습니다. 영상이 버벅거리면 `원격 Chrome`과 `내 화면`의 fps, `서버 CPU`를 먼저 확인하세요.
 - 서버가 버거우면 Chrome 크기는 그대로 두고 영상의 해상도, 프레임 순서로 자동으로 낮추고, 여유가 생기면 되돌립니다.
 - 한글은 내 컴퓨터의 입력기로 조합한 뒤 완성된 글자가 전송됩니다.

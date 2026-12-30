@@ -364,7 +364,7 @@ func (s *Server) stat() map[string]any {
 	s.resize.Lock()
 	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.outW < s.desktop.w
 	s.resize.Unlock()
-	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware,
+	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware, "gpuNote": s.stream.profile.GPUNote,
 		"captured": h.Captured, "drawn": h.Drawn, "hz": hz, "cpu": h.CPU, "chromeGPU": h.ChromeGPU, "limited": limited}
 }
 

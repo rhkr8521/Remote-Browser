@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -22,6 +24,7 @@ type VideoProfile struct {
 	Enc       Encoder
 	FPS       int
 	MaxPixels int
+	GPUNote   string // GPU로 인코딩하지 않는 이유
 }
 
 func encoders() []Encoder {
@@ -31,15 +34,23 @@ func encoders() []Encoder {
 		return conv + " ! video/x-raw,format=I420 ! x264enc name=enc tune=zerolatency speed-preset=" + preset +
 			fmt.Sprintf(" threads=%d", threads) + " key-int-max=600 vbv-buf-capacity=150 bitrate=%d"
 	}
-	va := func(el string) string {
-		return "vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! " + el +
-			" name=enc rate-control=cbr b-frames=0 ref-frames=1 key-int-max=600 bitrate=%d"
+	// 품질 값(target-usage)은 제조사마다 뜻이 다르다. Intel은 7이 가장 빠르지만
+	// AMD는 4 이상에서 분석 단계가 켜져 절반 속도가 되므로 둘 다 재서 빠른 쪽을 쓴다.
+	va := func(name, el string, usage int) Encoder {
+		return Encoder{Name: name, Hardware: true, Element: el, BitrateProp: "bitrate",
+			Chain: "vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! " + el +
+				fmt.Sprintf(" name=enc rate-control=cbr b-frames=0 ref-frames=1 key-int-max=600 target-usage=%d", usage) + " bitrate=%d"}
+	}
+	nv := func(preset string) Encoder {
+		return Encoder{Name: "nvenc", Hardware: true, Element: "nvh264enc", BitrateProp: "bitrate",
+			Chain: conv + " ! video/x-raw,format=NV12 ! nvh264enc name=enc " + preset + " rc-mode=cbr zerolatency=true gop-size=600 bitrate=%d"}
 	}
 	return []Encoder{
-		{Name: "nvenc", Hardware: true, Element: "nvh264enc", BitrateProp: "bitrate",
-			Chain: conv + " ! video/x-raw,format=NV12 ! nvh264enc name=enc preset=low-latency-hq rc-mode=cbr zerolatency=true gop-size=600 bitrate=%d"},
-		{Name: "vaapi", Hardware: true, Element: "vah264enc", BitrateProp: "bitrate", Chain: va("vah264enc")},
-		{Name: "vaapi-lp", Hardware: true, Element: "vah264lpenc", BitrateProp: "bitrate", Chain: va("vah264lpenc")},
+		nv("preset=p3 tune=ultra-low-latency"),
+		nv("preset=low-latency-hq"), // 오래된 드라이버
+		va("vaapi", "vah264enc", 7),
+		va("vaapi", "vah264enc", 2),
+		va("vaapi-lp", "vah264lpenc", 7),
 		{Name: "v4l2", Hardware: true, Element: "v4l2h264enc",
 			Chain: conv + " ! video/x-raw,format=I420 ! v4l2h264enc name=enc extra-controls=\"controls,repeat_sequence_header=1,video_bitrate=%d000\" ! video/x-h264,level=(string)4.2"},
 		{Name: "x264", Element: "x264enc", BitrateProp: "bitrate", Chain: x264("superfast")},
@@ -87,61 +98,81 @@ func (e Encoder) measure() (float64, error) {
 	return float64(n-1) / time.Since(start).Seconds(), nil
 }
 
-// chooseEncoder는 장치 이름이 아니라 실측 속도로 인코더를 고른다.
-// 하드웨어 인코더가 있어도 목표 프레임을 못 내는 GPU가 있기 때문이다.
+// chooseEncoder는 장치 이름이 아니라 실측 속도로 인코더를 고른다. GPU 중 가장
+// 빠른 것이 목표 프레임을 낼 수 있으면 GPU를, 아니면 CPU를 쓴다.
 func chooseEncoder(want string, fps int) VideoProfile {
-	const full = maxW * maxH
-	var tested []Encoder
-	for _, e := range encoders() {
-		if want != "auto" && e.Name != want && !(want == "vaapi" && e.Name == "vaapi-lp") {
-			continue
-		}
-		if !gstHas(e.Element) {
-			continue
-		}
-		v, err := e.measure()
-		if err != nil {
-			log.Printf("인코더 %-10s 사용 불가 (%s)", e.Name, strings.TrimSpace(err.Error()))
-			continue
-		}
-		e.fps = v
-		log.Printf("인코더 %-10s 1080p %.0f fps", e.Name, v)
-		tested = append(tested, e)
-		// Chrome 자체도 CPU를 쓰므로 소프트웨어 인코더에는 여유를 더 둔다.
-		need := float64(fps) * 1.6
+	need := func(e Encoder) float64 {
 		if e.Hardware {
-			need = float64(fps) * 1.3
+			return float64(fps) * 1.15 // CPU가 바빠도 속도가 거의 변하지 않는다
 		}
-		if v >= need {
-			// 1080p에서 잰 속도이므로 더 큰 화면은 여유가 있는 만큼만 허용한다.
-			return VideoProfile{e, fps, min(full, int(1920*1080*v/need))}
-		}
+		return float64(fps) * 1.6 // Chrome도 CPU를 쓰므로 여유를 둔다
 	}
-	if len(tested) == 0 {
+	profile := func(e Encoder, note string) VideoProfile {
+		// 1080p에서 잰 속도이므로 낼 수 있는 만큼만 큰 화면을 허용한다.
+		p := VideoProfile{Enc: e, FPS: fps, MaxPixels: int(1920 * 1080 * e.fps / need(e)), GPUNote: note}
+		if p.MaxPixels < hdPixels {
+			p.FPS = min(fps, 30)
+		}
+		p.MaxPixels = max(hdPixels, min(maxW*maxH, p.MaxPixels))
+		return p
+	}
+	measure := func(hw bool) (best *Encoder) {
+		for _, e := range encoders() {
+			if e.Hardware != hw || !gstHas(e.Element) || (want != "auto" && e.Name != want && !(want == "vaapi" && e.Name == "vaapi-lp")) {
+				continue
+			}
+			v, err := e.measure()
+			if err != nil {
+				log.Printf("인코더 %-10s 사용 불가 (%s)", e.Name, strings.TrimSpace(err.Error()))
+				continue
+			}
+			e.fps = v
+			log.Printf("인코더 %-10s 1080p %.0f fps", e.Name, v)
+			if best == nil || v > best.fps {
+				best = &e
+			}
+			// CPU는 화질이 좋은 순서라 충분히 빠른 첫 번째를 쓴다.
+			if v >= need(e) && (!hw || v >= float64(fps)*3) {
+				break
+			}
+		}
+		return best
+	}
+	gpu := measure(true)
+	if gpu != nil && (want != "auto" || gpu.fps >= need(*gpu)) {
+		return profile(*gpu, "")
+	}
+	cpu := measure(false)
+	if cpu == nil {
 		if want != "auto" {
 			log.Printf("ENCODER=%s 를 쓸 수 없어 자동 선택으로 바꿉니다", want)
 			return chooseEncoder("auto", fps)
 		}
-		log.Fatal("사용할 수 있는 H.264 인코더가 없습니다")
-	}
-	best := tested[0]
-	score := func(e Encoder) float64 {
-		if e.Hardware {
-			return e.fps * 1.5
+		if gpu == nil {
+			log.Fatal("사용할 수 있는 H.264 인코더가 없습니다")
 		}
-		return e.fps
+		return profile(*gpu, "")
 	}
-	for _, e := range tested {
-		if score(e) > score(best) {
-			best = e
+	note := gpuNote(gpu)
+	// CPU도 목표에 못 미치면 둘 중 빠른 쪽을 쓴다.
+	if gpu != nil && cpu.fps < need(*cpu) && gpu.fps*1.4 > cpu.fps {
+		return profile(*gpu, "")
+	}
+	return profile(*cpu, note)
+}
+
+// gpuNote는 GPU로 인코딩하지 않는 이유를 디버그 화면에 알려 준다.
+func gpuNote(best *Encoder) string {
+	if best != nil {
+		return fmt.Sprintf("slow:%.0f", best.fps)
+	}
+	if note := os.Getenv("GPU_NOTE"); note != "" { // 호스트의 실행 명령이 알려 준 이유
+		return note
+	}
+	for _, dev := range []string{"/dev/dri/renderD*", "/dev/nvidia[0-9]*"} {
+		if m, _ := filepath.Glob(dev); len(m) > 0 {
+			return "unsupported"
 		}
 	}
-	p := VideoProfile{best, fps, full}
-	if score(best) < float64(fps)*1.6 {
-		p.MaxPixels = hdPixels // 느린 장비에서는 해상도를 먼저 낮춘다
-		if score(best)*2.25 < float64(fps)*1.6 {
-			p.FPS = min(fps, 30)
-		}
-	}
-	return p
+	return "none"
 }

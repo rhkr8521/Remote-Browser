@@ -8,9 +8,10 @@ RUN go vet ./... && go test ./... && go build -trimpath -ldflags="-s -w" -o /rem
 
 FROM debian:trixie-slim AS base
 # Chrome은 이미지에 넣지 않는다. 필요한 라이브러리만 남기고, 본체는 첫 실행 때 받는다.
-RUN set -e; apt-get update; \
+# Intel GPU는 세대에 따라 인코딩에 non-free 드라이버나 i965가 필요하다.
+RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; apt-get update; \
     arch=$(dpkg --print-architecture); \
-    gpu=""; if [ "$arch" = amd64 ]; then gpu="intel-media-va-driver"; fi; \
+    gpu=""; if [ "$arch" = amd64 ]; then gpu="intel-media-va-driver-non-free i965-va-driver"; fi; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl tini util-linux tzdata \
       xvfb openbox x11-xserver-utils x11-xkb-utils xkb-data xclip \

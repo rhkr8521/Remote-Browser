@@ -3,20 +3,24 @@ const $ = (id) => document.getElementById(id);
 const ko = navigator.language.startsWith('ko');
 document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
-  user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', full: '전체 화면', stats: '디버그 정보', logout: '로그아웃',
+  user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그 정보', logout: '로그아웃',
   wrong: '로그인 정보가 맞지 않습니다.', wait: (s) => `로그인 시도가 너무 많습니다. ${s}초 뒤에 다시 시도하세요.`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
-    drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본', limited: '서버 속도에 맞춰 영상 해상도나 프레임을 낮춤', full: '없음',
+    drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본',
+    note: { none: 'GPU를 찾지 못함', unsupported: '이 GPU로는 인코딩할 수 없음', 'nvidia-toolkit': 'NVIDIA GPU용 nvidia-container-toolkit 필요', slow: (n) => `GPU가 1080p ${n} fps로 느려서 CPU 사용` },
+    limited: '서버 속도에 맞춰 영상 해상도나 프레임을 낮춤', full: '없음',
   },
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
-  user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', full: 'Full screen', stats: 'Debug info', logout: 'Log out',
+  user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug info', logout: 'Log out',
   wrong: 'Those login details are not correct.', wait: (s) => `Too many attempts. Try again in ${s} seconds.`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
-    drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original', limited: 'Video resolution or frame rate lowered to match server speed', full: 'None',
+    drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original',
+    note: { none: 'no GPU found', unsupported: 'this GPU cannot encode', 'nvidia-toolkit': 'NVIDIA GPU needs nvidia-container-toolkit', slow: (n) => `GPU too slow: ${n} fps at 1080p` },
+    limited: 'Video resolution or frame rate lowered to match server speed', full: 'None',
   },
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
   media: (p) => `Video cannot connect. Check that port ${p} (UDP or TCP) is open on the server.`,
@@ -144,7 +148,7 @@ async function onMessage(m) {
 
 async function play() {
   try {
-    video.muted = false;
+    video.muted = vol.off;
     await video.play();
     $('unmute').hidden = true;
   } catch (e) {
@@ -155,9 +159,35 @@ async function play() {
   }
 }
 function unmute() {
-  if (!$('unmute').hidden) { video.muted = false; video.play().catch(() => {}); $('unmute').hidden = true; }
+  if (!$('unmute').hidden) { video.muted = vol.off; video.play().catch(() => {}); $('unmute').hidden = true; }
 }
 $('unmute').onclick = () => { unmute(); keys.focus(); };
+
+/* ---------- 소리 크기 ---------- */
+// 이 브라우저에서만 바뀐다. 같이 보는 다른 사람의 소리에는 영향이 없다.
+const vol = { level: 100, off: false };
+try { Object.assign(vol, JSON.parse(localStorage.getItem('volume'))); } catch { /* 저장된 값이 없음 */ }
+function showVolume() {
+  const off = vol.off || !vol.level;
+  video.volume = vol.level / 100;
+  $('volume').value = vol.off ? 0 : vol.level;
+  $('volume').ariaLabel = T.volume;
+  $('volume').ariaValueText = off ? T.muted : vol.level + '%';
+  $('b-mute').ariaLabel = $('b-mute').title = off ? T.unmute : T.mute;
+  $('b-mute').innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/>${off ? '<path d="m16 9 6 6m0-6-6 6"/>' : '<path d="M15.500 8.500a5 5 0 0 1 0 7"/>' + (vol.level > 50 ? '<path d="M18.500 5.500a9 9 0 0 1 0 13"/>' : '')}</svg>`;
+}
+function setVolume(level, off) {
+  Object.assign(vol, { level, off });
+  localStorage.setItem('volume', JSON.stringify(vol));
+  video.muted = off;
+  $('unmute').hidden = true;
+  video.play().catch(() => {});
+  showVolume();
+}
+$('volume').oninput = (e) => { const v = +e.target.value; setVolume(v || vol.level, !v); };
+$('volume').onchange = () => keys.focus();
+$('b-mute').onclick = () => { setVolume(vol.level || 100, !vol.off); keys.focus(); };
+showVolume();
 
 let sizeTimer;
 new ResizeObserver(() => {
@@ -316,11 +346,12 @@ $('b-stats').onclick = () => {
 function renderStats(s, sv) {
   if ($('stats').hidden) return;
   const d = T.d, gpu = (on) => (on ? d.gpu : d.soft);
+  const [why, n] = (sv.gpuNote || '').split(':'), note = d.note[why];
   const small = desk && desk.w > s.width;
   const rows = [[d.play, `${s.fps} fps · ${s.width}×${s.height}${small ? ` (${d.orig} ${desk.w}×${desk.h})` : ''}`]];
   if (sv.enc) rows.push(
     [d.draw, d.drawn(sv.drawn, sv.hz)],
-    [d.encode, `${sv.captured} fps · ${gpu(sv.hw)} (${sv.enc})`],
+    [d.encode, `${sv.captured} fps · ${gpu(sv.hw)} (${sv.enc})${note ? ' · ' + (n ? note(n) : note) : ''}`],
     [d.gfx, gpu(sv.chromeGPU)],
     [d.cpu, `${sv.cpu}%`],
     [d.limit, sv.limited ? d.limited : d.full],

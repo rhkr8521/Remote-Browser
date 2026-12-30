@@ -150,6 +150,15 @@ cmd_run() {
     args+=(--device /dev/dri)
   fi
   docker rm -f "$NAME" >/dev/null 2>&1 || true
+  if [ "$(get GPU auto)" != off ] && [ -e /dev/nvidiactl ]; then
+    # 도구가 없거나 드라이버와 맞지 않으면 컨테이너가 아예 시작되지 않으므로 먼저 확인한다.
+    if timeout 60 docker run --rm --gpus all --entrypoint true "$(image)" >/dev/null 2>&1; then
+      args+=(--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all)
+    else
+      echo "NVIDIA GPU가 있지만 Docker에서 쓸 수 없습니다. nvidia-container-toolkit을 설치한 뒤 다시 시작하세요."
+      args+=(-e GPU_NOTE=nvidia-toolkit)
+    fi
+  fi
   exec docker run "${args[@]}" "$(image)"
 }
 
