@@ -16,6 +16,7 @@ permissions:
 jobs:
   image:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
@@ -33,15 +34,18 @@ jobs:
         run: docker build --pull -t "$IMAGE:${TAG#v}-${{ matrix.arch }}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
       - name: Test
         run: |
-          docker run -d --name t --shm-size 1g --security-opt seccomp=unconfined -e PASSWORD=ci-test-only -p 8080:8080 "$IMAGE:${TAG#v}-${{ matrix.arch }}"
+          docker run -d --name rb-test --shm-size 1g --security-opt seccomp=unconfined -e PASSWORD=ci-test-only -p 8080:8080 "$IMAGE:${TAG#v}-${{ matrix.arch }}"
+          trap 'docker logs rb-test' EXIT
+          fail() { echo "::error::$1"; exit 1; }
           for i in $(seq 180); do curl -fs localhost:8080/healthz && break; sleep 1; done
           sleep 15
-          docker logs t
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/ws)" = 401
-          curl -fs -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login
-          docker top t | grep -q 'type=renderer'
-          ! docker top t | grep -q 'no-sandbox'
-          ! docker logs t 2>&1 | grep -q 'Chrome 종료됨'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/ws)" = 401 || fail "로그인 없이 연결됨"
+          curl -fs -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login || fail "로그인 실패"
+          docker top rb-test > top.txt
+          docker logs rb-test > log.txt 2>&1
+          grep -q 'type=renderer' top.txt || fail "Chrome이 실행되지 않음"
+          if grep -q 'no-sandbox' top.txt; then fail "Chrome 샌드박스가 꺼져 있음"; fi
+          if grep -q 'Chrome 종료됨' log.txt; then fail "Chrome이 비정상 종료됨"; fi
       - name: Push
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
