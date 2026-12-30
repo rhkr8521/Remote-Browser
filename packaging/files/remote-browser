@@ -18,6 +18,8 @@ usage() {
   status     상태와 접속 주소 보기
   logs       로그 보기 (끝내기: Ctrl+C)
   password   비밀번호 바꾸기
+  gpu on|off Chrome 화면을 GPU로 그리기 켜기/끄기 (Intel/AMD, 큰 창에 효과적)
+  nvidia     NVIDIA 그래픽카드를 쓰는 데 필요한 도구 설치
   config     설정 파일 편집
   reset      방문 기록, 로그인 상태 등 브라우저 데이터 모두 삭제
 EOF
@@ -88,6 +90,67 @@ wait_ready() {
   exit 1
 }
 
+nvidia_card() {
+  local d
+  for d in /sys/bus/pci/devices/*; do
+    # 화면 장치(0x03)만 본다. 같은 카드의 소리 장치도 제조사 번호가 같다.
+    [ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] && [[ $(cat "$d/class" 2>/dev/null) = 0x03* ]] && return 0
+  done
+  return 1
+}
+nvidia_driver() { [ -e /proc/driver/nvidia/version ] || [ -e /dev/nvidiactl ]; }
+nvidia_runtime() { docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; }
+
+install_nvidia() {
+  local key=/usr/share/keyrings/nvidia-container-toolkit.asc url=https://nvidia.github.io/libnvidia-container
+  if ! command -v nvidia-ctk >/dev/null; then
+    # 이미 등록된 저장소가 있으면 그대로 쓴다. 두 번 등록하면 apt가 충돌로 멈춘다.
+    if ! apt-cache policy nvidia-container-toolkit 2>/dev/null | grep -q 'Candidate: [0-9]'; then
+      echo "NVIDIA 공식 저장소를 등록합니다."
+      curl -fsSL "$url/gpgkey" -o "$key.tmp" && chmod 644 "$key.tmp" && mv "$key.tmp" "$key" || return 1
+      echo "deb [signed-by=$key] $url/stable/deb/\$(ARCH) /" > /etc/apt/sources.list.d/nvidia-container-toolkit.list
+      apt-get update || return 1
+    fi
+    apt-get install -y nvidia-container-toolkit || return 1
+  fi
+  if ! nvidia_runtime; then
+    if [ -f /etc/docker/daemon.json ]; then cp -p /etc/docker/daemon.json /etc/docker/daemon.json.before-nvidia; fi
+    nvidia-ctk runtime configure --runtime=docker || return 1
+    # 재시작하면 서버의 다른 컨테이너까지 멈추므로 설정만 다시 읽힌다.
+    systemctl reload docker || true
+    for _ in 1 2 3 4 5; do nvidia_runtime && break; sleep 1; done
+    if ! nvidia_runtime; then
+      echo "Docker를 다시 시작해야 적용됩니다: sudo systemctl restart docker  (다른 컨테이너도 잠시 멈춥니다)"
+    fi
+  fi
+}
+
+# setup 중에 NVIDIA 카드가 있는데 Docker에서 쓸 수 없으면 설치할지 묻는다.
+offer_nvidia() {
+  local a
+  [ "$(get GPU auto)" != off ] && nvidia_card && ! nvidia_runtime || return 0
+  if ! nvidia_driver; then
+    echo "NVIDIA 그래픽카드가 있지만 드라이버가 없습니다. 드라이버를 설치하고 재부팅한 뒤 실행하세요: sudo remote-browser nvidia"
+    return 0
+  fi
+  read -rp "NVIDIA 그래픽카드를 찾았습니다. 필요한 도구(nvidia-container-toolkit)를 NVIDIA 저장소에서 설치할까요? [Y/n] " a || a=n
+  if [[ $a = [nN]* ]]; then echo "나중에 설치하려면: sudo remote-browser nvidia"; return 0; fi
+  install_nvidia || echo "설치하지 못했습니다. NVIDIA 없이 계속합니다. 다시 시도하려면: sudo remote-browser nvidia" >&2
+}
+
+cmd_nvidia() {
+  need_root nvidia
+  nvidia_card || die "NVIDIA 그래픽카드를 찾지 못했습니다."
+  nvidia_driver || die "NVIDIA 드라이버가 없습니다. 드라이버를 설치하고 재부팅한 뒤 다시 실행하세요."
+  install_nvidia || die "설치하지 못했습니다."
+  echo "NVIDIA 도구가 준비되었습니다."
+  if systemctl is-active --quiet "$SERVICE"; then
+    systemctl restart --no-block "$SERVICE"
+    sleep 1
+    wait_ready
+  fi
+}
+
 cmd_setup() {
   need_root setup
   local port cur
@@ -103,6 +166,7 @@ cmd_setup() {
   ask_password
   put PORT "$port"
   put PASSWORD "$PASS"
+  offer_nvidia
   systemctl enable --quiet "$SERVICE"
   systemctl reset-failed "$SERVICE" 2>/dev/null || true
   systemctl restart --no-block "$SERVICE"
@@ -115,6 +179,25 @@ cmd_password() {
   need_conf
   ask_password
   put PASSWORD "$PASS"
+  if systemctl is-active --quiet "$SERVICE"; then
+    systemctl restart --no-block "$SERVICE"
+    sleep 1
+    wait_ready
+  fi
+}
+
+cmd_gpu() {
+  need_root gpu
+  need_conf
+  case "${1:-}" in
+    on)
+      [ "$(get GPU auto)" != off ] || die "설정에서 GPU=off로 되어 있습니다. GPU=auto로 바꾼 뒤 다시 실행하세요."
+      compgen -G '/dev/dri/renderD*' >/dev/null || die "이 서버에서 GPU 장치(/dev/dri)를 찾지 못했습니다." ;;
+    off) ;;
+    *) echo "Chrome 화면을 GPU로 그리기: $(get CHROME_GPU off)"; echo "바꾸려면: sudo remote-browser gpu on (또는 off)"; return ;;
+  esac
+  put CHROME_GPU "$1"
+  echo "Chrome 화면을 GPU로 그리기: $1"
   if systemctl is-active --quiet "$SERVICE"; then
     systemctl restart --no-block "$SERVICE"
     sleep 1
@@ -150,12 +233,19 @@ cmd_run() {
     args+=(--device /dev/dri)
   fi
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  if [ "$(get GPU auto)" != off ] && [ -e /dev/nvidiactl ]; then
+  if [ "$(get GPU auto)" != off ] && nvidia_driver; then
     # 도구가 없거나 드라이버와 맞지 않으면 컨테이너가 아예 시작되지 않으므로 먼저 확인한다.
-    if timeout 60 docker run --rm --gpus all --entrypoint true "$(image)" >/dev/null 2>&1; then
-      args+=(--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all)
+    # --gpus는 도구를 설치한 뒤 Docker를 재시작해야 되고, --runtime은 바로 된다.
+    local try nv=""
+    for try in "--gpus all" "--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all"; do
+      # shellcheck disable=SC2086
+      if timeout 60 docker run --rm $try --entrypoint true "$(image)" >/dev/null 2>&1; then nv=$try; break; fi
+    done
+    if [ -n "$nv" ]; then
+      # shellcheck disable=SC2206
+      args+=($nv -e NVIDIA_DRIVER_CAPABILITIES=all)
     else
-      echo "NVIDIA GPU가 있지만 Docker에서 쓸 수 없습니다. nvidia-container-toolkit을 설치한 뒤 다시 시작하세요."
+      echo "NVIDIA GPU가 있지만 Docker에서 쓸 수 없습니다. 필요한 도구를 설치하세요: sudo remote-browser nvidia"
       args+=(-e GPU_NOTE=nvidia-toolkit)
     fi
   fi
@@ -174,7 +264,9 @@ case "${1:-}" in
     else echo "중지됨"; exit 3; fi ;;
   logs) exec journalctl -u "$SERVICE" -o cat -n 100 -f ;;
   password) cmd_password ;;
+  gpu) cmd_gpu "${2:-}" ;;
   config) need_root config; need_conf; "${EDITOR:-nano}" "$CONF"; echo "적용하려면: sudo remote-browser restart" ;;
+  nvidia) cmd_nvidia ;;
   reset) cmd_reset ;;
   _pull) cmd_pull ;;
   _run) cmd_run ;;

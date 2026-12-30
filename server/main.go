@@ -379,8 +379,9 @@ func (s *Server) stat() map[string]any {
 	s.resize.Lock()
 	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.outW < min(maxW, s.wantW)&^1
 	s.resize.Unlock()
-	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware, "gpuNote": s.stream.profile.GPUNote,
-		"captured": h.Captured, "drawn": h.Drawn, "hz": hz, "cpu": h.CPU, "chromeGPU": h.ChromeGPU, "limited": limited}
+	drawGPU, drawNote := s.desktop.drawInfo()
+	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware, "encGPU": enc.maker(), "gpuNote": s.stream.profile.GPUNote,
+		"captured": h.Captured, "drawn": h.Drawn, "hz": hz, "cpu": h.CPU, "chromeGPU": h.ChromeGPU, "drawGPU": drawGPU, "drawNote": drawNote, "limited": limited}
 }
 
 // hostIPs는 사용자가 주소창에 친 이름을 IP로 바꾼다.

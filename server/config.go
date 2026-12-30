@@ -28,6 +28,7 @@ type Config struct {
 	TLSKey       string
 	TrustProxy   bool
 	ChromeFlags  []string
+	ChromeGPU    bool
 }
 
 func env(k, def string) string {
@@ -82,6 +83,7 @@ func loadConfig() *Config {
 		TLSKey:       env("TLS_KEY", ""),
 		TrustProxy:   envBool("TRUST_PROXY", false),
 		ChromeFlags:  strings.Fields(env("CHROME_FLAGS", "")),
+		ChromeGPU:    envBool("CHROME_GPU", false),
 	}
 	for _, ip := range strings.Split(env("PUBLIC_IP", ""), ",") {
 		if ip = strings.TrimSpace(ip); ip != "" {

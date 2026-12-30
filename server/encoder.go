@@ -32,7 +32,7 @@ func encoders() []Encoder {
 	threads := max(2, min(8, runtime.NumCPU()*2/3))
 	// 색 정보를 명시해 브라우저가 원래 색(sRGB)으로 되돌리게 한다.
 	conv := func(format string) string {
-		return "rbconvert ! video/x-raw,format=" + format + ",width={W},height={H},pixel-aspect-ratio=1/1,colorimetry=(string)2:4:7:1 ! "
+		return "rbconvert ! video/x-raw,format=" + format + ",width={W},height={H},pixel-aspect-ratio=1/1,colorimetry=(string)2:4:7:1" + stage + " ! "
 	}
 	x264 := func(preset string) string {
 		return conv("I420") + "x264enc name=enc tune=zerolatency speed-preset=" + preset +
@@ -42,7 +42,7 @@ func encoders() []Encoder {
 	// AMD는 4 이상에서 분석 단계가 켜져 절반 속도가 되므로 둘 다 재서 빠른 쪽을 쓴다.
 	va := func(name, el string, usage int) Encoder {
 		return Encoder{Name: name, Hardware: true, Element: el, BitrateProp: "bitrate",
-			Chain: "vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width={W},height={H},pixel-aspect-ratio=1/1 ! " + el +
+			Chain: "vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width={W},height={H},pixel-aspect-ratio=1/1" + stage + " ! " + el +
 				fmt.Sprintf(" name=enc rate-control=cbr b-frames=0 ref-frames=1 key-int-max=600 target-usage=%d", usage) + " bitrate={KBPS}"}
 	}
 	nv := func(preset string) Encoder {
@@ -62,9 +62,13 @@ func encoders() []Encoder {
 	}
 }
 
+// stage는 앞뒤 단계를 다른 스레드로 나눈다. 캡처, 변환, 인코딩을 차례로 하면 4K에서
+// 한 장에 16ms를 넘겨 60fps를 낼 수 없다. 지연이 쌓이지 않게 한 장만 담는다.
+const stage = " ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0"
+
 func (e Encoder) pipeline(src string, w, h, kbps int) string {
 	s := fmt.Sprint
-	return src + " ! " + strings.NewReplacer("{W}", s(w), "{H}", s(h), "{KBPS}", s(kbps)).Replace(e.Chain) +
+	return src + stage + " ! " + strings.NewReplacer("{W}", s(w), "{H}", s(h), "{KBPS}", s(kbps)).Replace(e.Chain) +
 		" ! video/x-h264,profile=constrained-baseline ! h264parse config-interval=-1" +
 		" ! video/x-h264,stream-format=byte-stream,alignment=au ! appsink name=sink sync=false max-buffers=4"
 }
@@ -152,7 +156,8 @@ func chooseEncoder(want string, fps int) VideoProfile {
 	}
 	gpu := measure(true)
 	if gpu != nil && (want != "auto" || gpu.fps >= need(*gpu)) {
-		return profile(*gpu, "")
+		// NVIDIA를 연결하지 못해 내장 그래픽을 쓰는 경우에도 이유를 알린다.
+		return profile(*gpu, os.Getenv("GPU_NOTE"))
 	}
 	cpu := measure(false)
 	if cpu == nil {
@@ -171,6 +176,22 @@ func chooseEncoder(want string, fps int) VideoProfile {
 		return profile(*gpu, "")
 	}
 	return profile(*cpu, note)
+}
+
+// gpuMaker는 디버그 화면에 보여 줄 GPU 제조사 이름이다.
+func gpuMaker(node string) string {
+	drv, _ := os.Readlink("/sys/class/drm/" + filepath.Base(node) + "/device/driver")
+	return map[string]string{"i915": "Intel", "xe": "Intel", "amdgpu": "AMD", "radeon": "AMD"}[filepath.Base(drv)]
+}
+
+func (e Encoder) maker() string {
+	switch {
+	case e.Name == "nvenc":
+		return "NVIDIA"
+	case strings.HasPrefix(e.Name, "vaapi"):
+		return gpuMaker(renderNode())
+	}
+	return ""
 }
 
 // gpuNote는 GPU로 인코딩하지 않는 이유를 디버그 화면에 알려 준다.

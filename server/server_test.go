@@ -228,6 +228,33 @@ func TestLimiterRaisesSeparately(t *testing.T) {
 	}
 }
 
+func TestGPUWorked(t *testing.T) {
+	for in, want := range map[string]bool{
+		"pos:\t0\ndrm-driver:\tamdgpu\ndrm-engine-gfx:\t0 ns\ndrm-engine-dec:\t0 ns\n": false,
+		"drm-driver:\ti915\ndrm-engine-render:\t9288864723 ns\n":                       true,
+		"drm-driver:\ti915\ndrm-engine-render:\t0 ns\ndrm-engine-capacity-video:\t2\n": false,
+		"drm-driver:\tamdgpu\ndrm-client-id:\t7\n":                                     false,
+		"pos:\t0\nflags:\t02\n": true,
+	} {
+		if gpuWorked(in) != want {
+			t.Errorf("%q", in)
+		}
+	}
+}
+
+// 창 모드에서 전송은 제때 되지만 Chrome이 40장밖에 못 그리면, 해상도는 두고 40fps로 고르게 보낸다.
+func TestLimiterFollowsSlowChrome(t *testing.T) {
+	for _, drawn := range []int{40, 48} {
+		l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1774 * 994, Fast: &Encoder{}}, false)
+		for range 6 {
+			l.step(1774*994, 58, drawn, 60, true)
+		}
+		if l.fps != drawn/5*5 && l.fps != (drawn+2)/5*5 || l.pixels != 1774*994 || l.fast {
+			t.Errorf("그림 %d: %+v", drawn, l.limits)
+		}
+	}
+}
+
 func TestThreadTicks(t *testing.T) {
 	if n := threadTicks("12 (Viz (x) y) R 1 2 3 4 5 6 7 8 9 10 70 15 0 0 20\n"); n != 85 {
 		t.Fatalf("ticks=%d", n)

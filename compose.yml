@@ -17,6 +17,7 @@ services:
       BROWSER_LANG: ${BROWSER_LANG:-ko}
       TZ: ${TZ:-Asia/Seoul}
       ENCODER: ${ENCODER:-auto}
+      CHROME_GPU: ${CHROME_GPU:-false}
       FPS: ${FPS:-60}
       MAX_BITRATE: ${MAX_BITRATE:-12000}
       FORCE_HTTPS: ${FORCE_HTTPS:-false}

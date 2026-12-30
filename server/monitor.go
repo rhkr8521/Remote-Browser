@@ -93,8 +93,8 @@ func newLimiter(p VideoProfile, full bool) *limiter {
 
 func (l *limiter) settle() { l.slow, l.hot, l.ok = 0, 0, 0 }
 
-// step은 1초마다 부른다. 한도를 바꿨으면 true다. stuck은 전체 화면에서 Chrome의
-// 그리기 스레드가 코어 하나를 다 쓰고 있다는 뜻이다.
+// step은 1초마다 부른다. 한도를 바꿨으면 true다. stuck은 Chrome의 그리기 스레드가
+// 코어 하나를 다 쓰고 있다는 뜻이다.
 func (l *limiter) step(pixels, captured, drawn, cpu int, stuck bool) bool {
 	count := func(n *int, on bool) {
 		if on {
@@ -137,7 +137,7 @@ func (l *limiter) lower(pixels, reach, drawn int, stuck bool) bool {
 	switch {
 	case l.hasFast && !l.fast && !stuck:
 		which, l.fast = knobFast, true
-	case pixels > softPixels && (l.full || drawn*100 >= l.fps*75):
+	case pixels > softPixels && (l.full || !stuck && drawn*100 >= l.fps*75):
 		l.pixels = max(softPixels, pixels*7/10)
 	case l.fps > 30:
 		// 낼 수 있는 만큼만 낮춘다 (5fps 단위).
@@ -213,15 +213,41 @@ func drawProcess() string {
 	return ""
 }
 
-// usesGPU는 프로세스가 실제로 GPU 장치를 열었는지 확인한다.
+// usesGPU는 프로세스가 실제로 GPU에 일을 시켰는지 확인한다. 장치를 열어만 놓고
+// CPU로 그리는 경우가 있어, 커널이 알려 주는 GPU 사용 시간까지 본다.
 func usesGPU(proc string) bool {
+	if proc == "" {
+		return false
+	}
 	fds, _ := filepath.Glob(proc + "/fd/*")
 	for _, fd := range fds {
-		if to, _ := os.Readlink(fd); strings.HasPrefix(to, "/dev/dri/") || strings.HasPrefix(to, "/dev/nvidia") {
+		to, _ := os.Readlink(fd)
+		if strings.HasPrefix(to, "/dev/nvidia") {
 			return true
+		}
+		if strings.HasPrefix(to, "/dev/dri/") {
+			b, _ := os.ReadFile(proc + "/fdinfo/" + filepath.Base(fd))
+			if gpuWorked(string(b)) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func gpuWorked(fdinfo string) bool {
+	for _, line := range strings.Split(fdinfo, "\n") {
+		k, v, _ := strings.Cut(line, ":")
+		if (strings.HasPrefix(k, "drm-engine-") || strings.HasPrefix(k, "drm-cycles-")) && !strings.HasPrefix(k, "drm-engine-capacity-") {
+			var n uint64
+			if fmt.Sscan(v, &n); n > 0 {
+				return true
+			}
+		}
+	}
+	// 일을 시킨 적이 없으면 항목 자체를 빼는 드라이버도 있다. drm- 줄이 하나도 없으면
+	// 사용 시간을 알려 주지 않는 오래된 커널이라 장치를 연 것만으로 판단한다.
+	return !strings.Contains(fdinfo, "drm-")
 }
 
 // threadTicks는 스레드가 쓴 CPU 시간이다. 리눅스에서 1초에 100이면 코어 하나를 다 쓴 것이다.
@@ -351,7 +377,7 @@ func (s *Server) monitor() {
 			s.resize.Unlock()
 			continue
 		}
-		changed := s.limit.step(s.outW*s.outH, handled, h.Drawn, h.CPU, s.shrunk && load >= 85)
+		changed := s.limit.step(s.outW*s.outH, handled, h.Drawn, h.CPU, load >= 85)
 		skipSame(h.Drawn*100 <= s.limit.fps*60)
 		if changed {
 			s.applySize()

@@ -31,6 +31,7 @@ sudo remote-browser setup
 | `sudo remote-browser status` | 상태와 접속 주소 보기 |
 | `sudo remote-browser restart` | 다시 시작. 이때 Chrome도 최신으로 업데이트 |
 | `sudo remote-browser password` | 비밀번호 바꾸기 |
+| `sudo remote-browser gpu on` | Chrome 화면도 GPU로 그리기 (끄려면 `off`) |
 | `sudo remote-browser config` | 설정 편집 |
 | `sudo remote-browser logs` | 로그 보기 |
 | `sudo apt upgrade` | remote-browser 업데이트 |
@@ -49,7 +50,9 @@ docker compose up -d
 apt로 설치하면 GPU를 자동으로 연결해 영상 인코딩에 씁니다. 시작할 때 속도를 재서 60fps를 낼 수 있을 때만 쓰고, 쓰지 않으면 그 이유를 **디버그 정보**에 표시합니다. 느려도 GPU를 쓰려면 설정에서 `ENCODER=vaapi`(NVIDIA는 `nvenc`)로 바꾸세요. 그만큼 영상 해상도가 낮아집니다.
 
 - **Intel, AMD:** 따로 할 일이 없습니다.
-- **NVIDIA:** 서버에 NVIDIA 드라이버와 [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)을 설치한 뒤 `sudo remote-browser restart`를 실행하세요.
+- **NVIDIA:** 서버에 NVIDIA 드라이버가 있어야 합니다. `setup`이 카드를 감지하면 필요한 도구(nvidia-container-toolkit)를 설치할지 묻습니다. 이미 설정을 마쳤다면 `sudo remote-browser nvidia`를 실행하세요.
+
+**Chrome 화면도 GPU로 그리기:** 기본은 CPU입니다. 영상 인코딩이 이미 GPU로 되고 있고 4K처럼 큰 창에서 프레임이 낮으면 `sudo remote-browser gpu on`(Compose는 `CHROME_GPU=true`)으로 켜 보세요. 1080p이거나 인코딩을 CPU로 할 때는 차이가 거의 없습니다. Intel, AMD GPU만 되고, GPU로 그리지 못하면 자동으로 CPU로 돌아갑니다. 유튜브 영상 디코딩은 계속 CPU가 합니다.
 
 Compose에서 Intel, AMD GPU는 다음과 같이 연결합니다.
 

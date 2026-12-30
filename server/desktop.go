@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,12 +22,21 @@ type Desktop struct {
 	procs    map[string]*exec.Cmd
 	stopping bool
 	w, h, hz int
+	output   string // 가상 화면의 출력 이름
+	node     string // Chrome이 그릴 때 쓰는 GPU 장치. 비어 있으면 CPU로 그린다
+	gpuNote  string // GPU로 그리지 못하는 이유
 }
 
 func (d *Desktop) keep(name string, args ...string) {
+	d.keepFunc(name, func() []string { return args })
+}
+
+// keepFunc은 다시 시작할 때마다 명령을 새로 만든다.
+func (d *Desktop) keepFunc(name string, command func() []string) {
 	go func() {
 		for {
 			start := time.Now()
+			args := command()
 			cmd := exec.Command(args[0], args[1:]...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if os.Getenv("DEBUG") != "" {
@@ -51,7 +61,7 @@ func (d *Desktop) keep(name string, args ...string) {
 				return
 			}
 			log.Printf("%s 종료됨 (%v), 다시 시작합니다", name, err)
-			if name == "Xvfb" {
+			if name == screenProc {
 				log.Fatal("가상 화면이 종료되어 컨테이너를 다시 시작합니다")
 			}
 			if time.Since(start) < 5*time.Second {
@@ -59,6 +69,55 @@ func (d *Desktop) keep(name string, args ...string) {
 			}
 		}
 	}()
+}
+
+const screenProc = "가상 화면"
+
+// renderNode는 Chrome이 그리는 데 쓸 GPU를 찾는다. NVIDIA 드라이버는 가상 화면과
+// 버퍼를 나눠 쓰지 못하므로 뺀다.
+var renderNode = sync.OnceValue(func() string {
+	nodes, _ := filepath.Glob("/dev/dri/renderD*")
+	for _, n := range nodes {
+		drv, _ := os.Readlink("/sys/class/drm/" + filepath.Base(n) + "/device/driver")
+		if strings.HasPrefix(filepath.Base(drv), "nvidia") {
+			continue
+		}
+		if f, err := os.OpenFile(n, os.O_RDWR, 0); err == nil {
+			f.Close()
+			return n
+		}
+	}
+	return ""
+})
+
+// gpuScreen은 GPU로 그릴 수 있는(DRI3) 가상 화면이다. VNC 접속은 쓰지 않으므로
+// 포트를 열지 않고, 비밀번호 없이는 아무도 붙을 수 없는 소켓만 만든다.
+func gpuScreen(display, node string) []string {
+	sock := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "screen.sock")
+	return []string{"Xvnc", display, "-geometry", fmt.Sprintf("%dx%d", maxW, maxH), "-depth", "24", "-rendernode", node,
+		"-SecurityTypes", "VncAuth", "-rfbport", "-1", "-rfbunixpath", sock, "-nolisten", "tcp", "-noreset", "-ac"}
+}
+
+func screenReady(tries int) bool {
+	for range tries {
+		time.Sleep(100 * time.Millisecond)
+		if exec.Command("xset", "q").Run() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// works는 가상 화면이 뜨는지 미리 한 번 실행해 본다.
+func works(screen []string) bool {
+	cmd := exec.Command(screen[0], screen[1:]...)
+	if cmd.Start() != nil {
+		return false
+	}
+	ok := screenReady(50)
+	cmd.Process.Signal(syscall.SIGTERM)
+	cmd.Wait()
+	return ok
 }
 
 func startDesktop(cfg *Config, fps int) (*Desktop, error) {
@@ -69,14 +128,25 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 	sock := "/tmp/.X11-unix/X" + num
 	os.Remove(sock)
 
-	d.keep("Xvfb", "Xvfb", display, "-screen", "0", fmt.Sprintf("%dx%dx24", maxW, maxH), "-nolisten", "tcp", "-noreset", "-ac")
-	ready := false
-	for i := 0; i < 100 && !ready; i++ {
-		time.Sleep(100 * time.Millisecond)
-		ready = exec.Command("xset", "q").Run() == nil
+	screen := []string{"Xvfb", display, "-screen", "0", fmt.Sprintf("%dx%dx24", maxW, maxH), "-nolisten", "tcp", "-noreset", "-ac"}
+	d.output = "screen"
+	if cfg.ChromeGPU {
+		if d.node = renderNode(); d.node == "" {
+			d.gpuNote = "nodevice"
+			log.Print("Chrome 그리기에 쓸 수 있는 Intel/AMD GPU가 없어 CPU로 그립니다")
+		} else if gpu := gpuScreen(display, d.node); works(gpu) {
+			screen, d.output = gpu, "VNC-0"
+		} else {
+			d.node, d.gpuNote = "", "failed"
+			log.Print("GPU 가상 화면을 시작할 수 없어 CPU로 그립니다")
+		}
 	}
-	if !ready {
-		return nil, fmt.Errorf("가상 화면(Xvfb)이 시작되지 않았습니다")
+	if !cfg.ChromeGPU && renderNode() != "" {
+		d.gpuNote = "off"
+	}
+	d.keep(screenProc, screen...)
+	if !screenReady(100) {
+		return nil, fmt.Errorf("가상 화면이 시작되지 않았습니다")
 	}
 	exec.Command("setxkbmap", "us").Run()
 	exec.Command("xset", "r", "off").Run() // 키 반복은 사용자 쪽 키보드가 만든다
@@ -112,8 +182,59 @@ func (d *Desktop) startChrome() {
 	if syscall.Statfs("/dev/shm", &fs) == nil && uint64(fs.Blocks)*uint64(fs.Bsize) < 512<<20 {
 		args = append(args, "--disable-dev-shm-usage")
 	}
-	args = append(args, d.cfg.ChromeFlags...)
-	d.keep("Chrome", append(args, d.cfg.StartURL)...)
+	d.keepFunc("Chrome", func() []string {
+		all := slices.Clone(args)
+		d.mu.Lock()
+		if d.node != "" {
+			// 가상 화면에는 실제 수직동기가 없어 기다리면 오히려 프레임을 놓친다.
+			all = append(all, "--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl-egl", "--disable-gpu-vsync", "--render-node-override="+d.node)
+		}
+		d.mu.Unlock()
+		return append(append(all, d.cfg.ChromeFlags...), d.cfg.StartURL)
+	})
+	if d.node != "" {
+		go d.checkGPU()
+	}
+}
+
+// checkGPU는 Chrome이 실제로 GPU로 그리는지 보고, 아니면 CPU 방식으로 다시 시작한다.
+// GPU 없이 GPU용 설정을 쓰면 CPU를 훨씬 많이 쓰기 때문이다.
+func (d *Desktop) checkGPU() {
+	// GPU를 잠깐 열었다가 포기하기도 하므로 5초 이어져야 인정한다.
+	for tries, ok := 0, 0; tries < 30; {
+		time.Sleep(time.Second)
+		p := drawProcess()
+		if p != "" {
+			tries++ // Chrome이 뜬 뒤부터 센다
+		}
+		if usesGPU(p) {
+			ok++
+		} else {
+			ok = 0
+		}
+		if ok >= 5 {
+			log.Printf("Chrome 그리기: GPU (%s)", d.node)
+			return
+		}
+	}
+	log.Print("Chrome이 GPU로 그리지 못해 CPU 방식으로 다시 시작합니다")
+	d.mu.Lock()
+	d.node, d.gpuNote = "", "failed"
+	c := d.procs["Chrome"]
+	d.mu.Unlock()
+	if c != nil && c.Process != nil {
+		c.Process.Signal(syscall.SIGTERM)
+	}
+}
+
+// drawInfo는 Chrome이 그리는 GPU의 제조사와, GPU를 쓰지 않는 이유를 돌려준다.
+func (d *Desktop) drawInfo() (maker, note string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.node != "" {
+		maker = gpuMaker(d.node)
+	}
+	return maker, d.gpuNote
 }
 
 // resize는 실제로 적용된 크기를 돌려준다. H.264 때문에 가로세로는 짝수여야 한다.
@@ -124,8 +245,8 @@ func (d *Desktop) resize(w, h, hz int) bool {
 	line := modeline(w, h, hz)
 	mode := line[0]
 	exec.Command("xrandr", append([]string{"--newmode"}, line...)...).Run()
-	exec.Command("xrandr", "--addmode", "screen", mode).Run()
-	if out, err := exec.Command("xrandr", "--output", "screen", "--mode", mode).CombinedOutput(); err != nil {
+	exec.Command("xrandr", "--addmode", d.output, mode).Run()
+	if out, err := exec.Command("xrandr", "--output", d.output, "--mode", mode).CombinedOutput(); err != nil {
 		log.Printf("화면 크기 %s 변경 실패: %s", mode, strings.TrimSpace(string(out)))
 		return false
 	}

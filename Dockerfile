@@ -14,7 +14,7 @@ RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/so
     gpu=""; if [ "$arch" = amd64 ]; then gpu="intel-media-va-driver-non-free i965-va-driver"; fi; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl tini util-linux tzdata \
-      xvfb openbox x11-xserver-utils x11-xkb-utils xkb-data xclip \
+      xvfb tigervnc-standalone-server openbox x11-xserver-utils x11-xkb-utils xkb-data xclip \
       pulseaudio libyuv0 \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
       gstreamer1.0-pulseaudio gstreamer1.0-x mesa-va-drivers $gpu \
