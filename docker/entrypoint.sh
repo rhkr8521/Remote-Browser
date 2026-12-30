@@ -67,6 +67,7 @@ start_apps() {
     PATH="$dev/.local/bin:/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
     LANGUAGE="${BROWSER_LANG:-ko}" DISPLAY=:1 XAUTHORITY=/run/rb-open/Xauthority XDG_RUNTIME_DIR=/tmp/runtime-dev \
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa \
+    GTK_IM_MODULE=rb GTK_IM_MODULE_FILE=/etc/remote-browser/immodules.cache RB_IM_SOCKET=/run/rb-open/im.sock \
     BROWSER=xdg-open WORKSPACE_DIR="$work" DEBUG="${DEBUG:-}" \
     HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" NO_PROXY="${NO_PROXY:-}" \
     sh -c 'umask 022; while :; do remote-browser apps; sleep 2; done' &

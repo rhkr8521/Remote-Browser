@@ -144,7 +144,7 @@ func writeXauth(apps bool) error {
 }
 
 func startDesktop(cfg *Config, fps int) (*Desktop, error) {
-	sc := &Screen{id: "chrome", display: os.Getenv("DISPLAY"), output: "screen"}
+	sc := &Screen{id: "chrome", display: os.Getenv("DISPLAY"), output: "screen", imeSocket: filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "im.sock")}
 	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}, screen: sc}
 	sc.clean()
 	if err := writeXauth(cfg.Apps); err != nil {
@@ -179,7 +179,7 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 
 // startAppScreen은 앱을 처음 열 때 앱 전용 화면을 만든다. 쓰지 않으면 메모리를 쓰지 않는다.
 func (d *Desktop) startAppScreen() (*Screen, error) {
-	sc := &Screen{id: "claude", display: appDisplay, output: "screen"}
+	sc := &Screen{id: "claude", display: appDisplay, output: "screen", imeSocket: appIME}
 	if d.pid(appScreenProc) == 0 {
 		sc.clean()
 		d.keep(sc, appScreenProc, xvfb(appDisplay, os.Getenv("XAUTHORITY"))...)

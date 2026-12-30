@@ -150,6 +150,7 @@ async function onMessage(m) {
   else if (m.t === 'error') setTimeout(negotiate, 2000);
   else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
   else if (m.t === 'clip') setClipboard(m.s);
+  else if (m.t === 'ime') { remoteIme = m.on; if (remoteIme) keys.classList.remove('floating'); }
   else if (m.t === 'app') { document.title = m.id === 'chrome' ? 'Chrome' : 'Claude'; waitApp(null); }
   else if (m.t === 'stat') server = m;
 }
@@ -293,13 +294,22 @@ keys.addEventListener('blur', () => setTimeout(() => {
   if (active && document.hasFocus() && !$('bar').contains(document.activeElement)) keys.focus({ preventScroll: true });
 }, 0));
 
-// 한글은 내 컴퓨터의 입력기로 조합하고, 완성된 글자만 원격으로 보낸다.
-keys.addEventListener('compositionstart', () => { keys.classList.add('composing'); keys.style.width = '40px'; });
-keys.addEventListener('compositionupdate', (e) => { keys.style.width = 20 + e.data.length * 18 + 'px'; });
+// 한글은 내 컴퓨터의 입력기로 조합한다. 조합 중인 글자는 원격 입력창에 바로 보이고,
+// 원격에 글자를 받을 입력창이 없을 때만 클릭한 자리에 임시로 띄운다.
+let remoteIme = false;
+keys.addEventListener('compositionstart', () => {
+  keys.classList.add('composing');
+  keys.classList.toggle('floating', !remoteIme);
+  keys.style.width = '40px';
+});
+keys.addEventListener('compositionupdate', (e) => {
+  keys.style.width = 20 + e.data.length * 18 + 'px';
+  if (remoteIme) send({ t: 'ime', s: e.data });
+});
 keys.addEventListener('compositionend', (e) => {
-  keys.classList.remove('composing');
+  keys.classList.remove('composing', 'floating');
   keys.style.width = '1px';
-  text(e.data);
+  send({ t: 'imc', s: e.data });
   keys.value = '';
 });
 keys.addEventListener('input', (e) => {
@@ -372,11 +382,14 @@ $('b-apps').onclick = async () => {
   const list = await getApps();
   menu.replaceChildren(...list.map((a) => {
     const row = document.createElement('div'), b = document.createElement('button'), n = document.createElement('span'), s = document.createElement('small');
+    const icon = document.createElement('img');
+    icon.src = `icons/${a.id}.png`;
+    icon.alt = ''; // 이름이 바로 옆에 있다
     n.textContent = a.name;
     s.textContent = a.active ? T.apps.active : a.id === 'chrome' ? '' : T.apps[a.state];
     b.className = 'open';
     b.ariaCurrent = String(a.active);
-    b.append(n, s);
+    b.append(icon, n, s);
     b.onclick = () => openApp(a);
     row.append(b);
     if (a.id !== 'chrome' && a.state === 'running') {

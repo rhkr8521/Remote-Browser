@@ -16,12 +16,16 @@ type Screen struct {
 	output      string // 가상 화면의 출력 이름
 	w, h, hz    int
 	input       *Input
+	ime         *IME
+	imeSocket   string
 	full        atomic.Bool // 맨 앞 창이 전체 화면인지
 	visible     atomic.Bool // 보이는 창이 있는지
 	cursor      atomic.Pointer[cursorMsg]
 }
 
-func (sc *Screen) env() []string { return append(mesaEnv(), "DISPLAY="+sc.display) }
+func (sc *Screen) env() []string {
+	return append(mesaEnv(), "DISPLAY="+sc.display, "GTK_IM_MODULE=rb", "GTK_IM_MODULE_FILE=/etc/remote-browser/immodules.cache", "RB_IM_SOCKET="+sc.imeSocket)
+}
 
 func (sc *Screen) cmd(name string, args ...string) *exec.Cmd {
 	c := exec.Command(name, args...)

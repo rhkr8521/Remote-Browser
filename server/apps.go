@@ -320,6 +320,7 @@ func (s *Server) show(sc *Screen) {
 		return
 	}
 	old.input.releaseAll()
+	old.ime.send('p', "")
 	s.screen.Store(sc)
 	s.fullscreen, s.shrunk, s.still = sc.full.Load(), false, false
 	s.limit = s.limiters[0]
@@ -334,6 +335,7 @@ func (s *Server) show(sc *Screen) {
 		s.broadcast(*c)
 	}
 	s.broadcast(map[string]any{"t": "app", "id": sc.id})
+	s.broadcast(map[string]any{"t": "ime", "on": sc.ime.ready()})
 }
 
 // stopApp은 서버를 끌 때 앱이 데이터를 저장하고 끝나기를 기다린다.

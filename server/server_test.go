@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -307,5 +308,39 @@ func TestAppsNeedLogin(t *testing.T) {
 	a.cfg.Apps = false
 	if got := call("GET", "/api/apps", "", "tok"); got != 404 {
 		t.Errorf("꺼 두었는데 %d", got)
+	}
+}
+
+func TestIME(t *testing.T) {
+	path := t.TempDir() + "/im.sock"
+	changes := make(chan bool, 4)
+	m, err := newIME(path, func(on bool) { changes <- on })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.send('c', "글") {
+		t.Error("입력창이 없는데 보냈다고 함")
+	}
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Write([]byte("f\n"))
+	if on := <-changes; !on || !m.ready() {
+		t.Error("포커스를 알지 못함")
+	}
+	got := make(chan string, 1)
+	go func() {
+		b := make([]byte, 100)
+		n, _ := c.Read(b)
+		got <- string(b[:n])
+		c.Write([]byte("k\n"))
+	}()
+	if !m.send('p', "하\nc한") || <-got != "p하c한\n" { // 줄바꿈으로 다른 명령을 끼워 넣을 수 없어야 한다
+		t.Error("조합 글자가 잘못 전달됨")
+	}
+	c.Close()
+	if on := <-changes; on || m.ready() {
+		t.Error("연결이 끊긴 것을 알지 못함")
 	}
 }

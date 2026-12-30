@@ -51,6 +51,10 @@ jobs:
           grep -Eq '"claude"[^}]*"running","active":true' apps.json || fail "Claude 앱이 뜨지 않음"
           test "$(docker exec -u dev rb-test id -G)" = 1000 || fail "앱 사용자의 그룹이 겹침"
           if docker exec -u dev rb-test ls /data/profile; then fail "앱이 Chrome 데이터를 읽을 수 있음"; fi
+          for u in app dev; do
+            docker exec -u $u rb-test sh -c 'cat /proc/[0-9]*/maps 2>/dev/null | grep -q im-rb.so' || fail "$u 프로그램에 한글 입력기가 없음"
+          done
+          docker logs rb-test 2>&1 | grep 'Chrome 종료됨' && fail "Chrome이 비정상 종료됨"
           docker top rb-test > top.txt
           docker logs rb-test > log.txt 2>&1
           grep -q 'type=renderer' top.txt || fail "Chrome이 실행되지 않음"

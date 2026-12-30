@@ -210,6 +210,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	s.clients[c] = struct{}{}
 	sc := s.screen.Load()
 	c.send <- map[string]any{"t": "app", "id": sc.id}
+	c.send <- map[string]any{"t": "ime", "on": sc.ime.ready()}
 	if m := sc.cursor.Load(); m != nil {
 		c.send <- *m
 	}
@@ -346,6 +347,10 @@ func (c *Client) handle(m *message) {
 		}
 	case "x":
 		input.text(m.S)
+	case "ime": // 조합 중
+		input.compose(m.S)
+	case "imc": // 조합 끝
+		input.commit(m.S)
 	case "paste":
 		input.paste(m.S)
 	case "up":
@@ -450,6 +455,13 @@ func (s *Server) watch(sc *Screen) (err error) {
 		return err
 	}
 	active := func() bool { return s.screen.Load() == sc }
+	if sc.ime, err = newIME(sc.imeSocket, func(on bool) {
+		if active() {
+			s.broadcast(map[string]any{"t": "ime", "on": on})
+		}
+	}); err != nil {
+		return err
+	}
 	return watchX(sc, func(m cursorMsg) {
 		sc.cursor.Store(&m)
 		if active() {

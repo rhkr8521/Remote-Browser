@@ -242,6 +242,26 @@ func (in *Input) assign(sym xproto.Keysym) byte {
 	return c
 }
 
+// compose는 조합 중인 글자를 원격 입력창에 보여 주고, commit은 완성된 글자를 넣는다.
+func (in *Input) compose(s string) {
+	in.flush()
+	in.sc.ime.send('p', s)
+}
+
+func (in *Input) commit(s string) {
+	in.flush()
+	if !in.sc.ime.send('c', s) {
+		in.text(s)
+	}
+}
+
+// flush는 앞서 보낸 키가 프로그램에 도착하게 한다.
+func (in *Input) flush() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.x.Sync()
+}
+
 func (in *Input) paste(s string) {
 	if s != "" {
 		cmd := in.sc.cmd("xclip", "-selection", "clipboard", "-in")

@@ -1,6 +1,10 @@
 FROM golang:1.26-trixie AS build
 RUN apt-get update && apt-get install -y --no-install-recommends libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libyuv-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
+# 원격 입력창 안에서 한글을 조합해 보여 주는 GTK 입력기
+RUN apt-get update && apt-get install -y --no-install-recommends libgtk-3-dev && rm -rf /var/lib/apt/lists/*
+COPY ime/im-rb.c /ime/
+RUN gcc -O2 -Wall -Wno-unused-parameter -shared -fPIC -o /im-rb.so /ime/im-rb.c $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0)
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
@@ -36,7 +40,7 @@ RUN set -e; groupadd -g 64000 app; useradd -m -u 64000 -g app app; \
     install -d -o dev -g dev /workspace
 COPY docker/openbox.xml /etc/remote-browser/openbox.xml
 COPY docker/chrome-policy.json /etc/opt/chrome/policies/managed/remote-browser.json
-COPY docker/chrome.list docker/chrome-apt.conf docker/claude.list /etc/remote-browser/
+COPY docker/chrome.list docker/chrome-apt.conf docker/claude.list ime/immodules.cache /etc/remote-browser/
 COPY docker/chrome-update.sh /usr/local/bin/chrome-update
 COPY docker/google-chrome-stable /usr/local/bin/google-chrome-stable
 COPY docker/claude-update.sh /usr/local/bin/claude-update
@@ -44,6 +48,7 @@ COPY docker/run-claude.sh /usr/local/bin/run-claude
 COPY docker/claude-desktop.sh /usr/local/bin/claude-desktop
 COPY docker/xdg-open.sh /usr/local/bin/xdg-open
 COPY docker/entrypoint.sh /entrypoint.sh
+COPY --from=build /im-rb.so /usr/lib/remote-browser/im-rb.so
 COPY --from=build /remote-browser /usr/local/bin/remote-browser
 
 ENV DISPLAY=:0 DATA_DIR=/data PORT=8080 GST_REGISTRY_FORK=no
