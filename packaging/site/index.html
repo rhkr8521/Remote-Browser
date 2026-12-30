@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Remote Browser</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="주소만 치면 내 서버의 Chrome이 브라우저에 바로 열립니다. 1080p 60fps 영상과 소리, apt 설치, x64와 arm64 지원.">
+<meta property="og:title" content="Remote Browser">
+<meta property="og:description" content="주소만 치면 내 서버의 Chrome이 브라우저에 바로 열립니다.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://rhkr8521.github.io/Remote-Browser/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap">
+<style>
+:root { color-scheme: light dark; --bg: #fff; --ink: #14211d; --dim: #52635c; --line: #d5dfda; --soft: #eaf3ee; --link: #1a6351; --field: #17604f; --sun: #ffcf4a; --code: #10231d; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111917; --ink: #e9f1ed; --dim: #a3b5ad; --line: #2d3d37; --soft: #192622; --link: #7fd0b8; --field: #124c3f; --code: #0a1310; } }
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.65 "IBM Plex Sans KR", "Noto Sans KR", system-ui, sans-serif; word-break: keep-all; overflow-wrap: break-word; overflow-x: clip; }
+a { color: var(--link); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--sun); outline-offset: 3px; border-radius: 4px; }
+.band { padding: clamp(48px, 7vw, 92px) max(5vw, 18px); }
+.in { max-width: 1160px; margin: 0 auto; }
+h1, h2, h3, p { margin: 0; }
+h2 { font-size: clamp(27px, 3.4vw, 38px); line-height: 1.25; letter-spacing: -.02em; text-wrap: balance; }
+h3 { font-size: 19px; line-height: 1.4; }
+.lead { color: var(--dim); max-width: 60ch; margin-top: 12px; }
+
+/* 첫 화면 */
+.hero { background: var(--field); color: #fff; padding: 0 max(5vw, 18px); overflow: hidden; }
+.hero a { color: #fff; }
+nav { display: flex; align-items: center; gap: 4px 24px; min-height: 76px; }
+nav a { text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
+nav a:hover { text-decoration: underline; }
+nav .name { font-weight: 700; font-size: 19px; gap: 10px; margin-right: auto; }
+nav svg { width: 32px; height: 32px; }
+.split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(28px, 4vw, 60px); align-items: center; }
+.copy { padding: 36px 0 72px; }
+h1 { font-size: clamp(36px, 4.4vw, 54px); line-height: 1.18; letter-spacing: -.035em; }
+.copy p { margin-top: 20px; font-size: 18px; color: #d9ebe4; max-width: 34ch; }
+.go { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; margin-top: 32px; }
+.go .main { background: var(--sun); color: #1b1f12; font-weight: 700; text-decoration: none; padding: 13px 26px; border-radius: 10px; }
+.go .main:hover { background: #ffdc7a; }
+.go a:not(.main) { min-height: 44px; display: inline-flex; align-items: center; }
+.scene { display: block; width: calc(100% + max(5vw, 18px)); max-width: none; align-self: end; }
+.played { transform-origin: 178px 0; animation: play 40s linear infinite; }
+@keyframes play { from { transform: scaleX(.45); } to { transform: scaleX(1.9); } }
+
+/* 설치 */
+.install { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 28px clamp(28px, 5vw, 72px); }
+.install ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 32px; }
+.install li > p { color: var(--dim); margin-top: 2px; }
+.cmd { position: relative; margin-top: 12px; background: var(--code); color: #e6f3ed; border-radius: 12px; }
+.cmd pre { margin: 0; padding: 18px 100px 18px 20px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; font: 14px/1.75 "IBM Plex Mono", ui-monospace, monospace; }
+.cmd button { position: absolute; top: 9px; right: 9px; min-width: 72px; min-height: 40px; border: 0; border-radius: 8px; background: #29463c; color: #fff; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.cmd button:hover { background: #37604f; }
+.aside { margin-top: 24px; font-size: 16px; color: var(--dim); }
+
+@media (min-width: 861px) { .install > div { position: sticky; top: 40px; align-self: start; } }
+
+/* 특징 */
+.soft { background: var(--soft); }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px clamp(24px, 4vw, 56px); margin-top: 40px; }
+.facts b { display: block; font-size: clamp(38px, 5vw, 60px); line-height: 1.1; letter-spacing: -.04em; color: var(--link); }
+.facts p { margin-top: 10px; }
+.more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px clamp(28px, 5vw, 72px); margin-top: 48px; padding-top: 40px; border-top: 1px solid var(--line); }
+.more p { color: var(--dim); margin-top: 4px; }
+
+/* 관리 */
+dl { margin: 28px 0 0; }
+dl div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2px 24px; padding: 14px 0; border-top: 1px solid var(--line); }
+dt { font: 14px/1.9 "IBM Plex Mono", ui-monospace, monospace; }
+dd { margin: 0; }
+.two { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 48px clamp(28px, 5vw, 72px); }
+.two ul { margin: 28px 0 0; padding: 0; list-style: none; display: grid; gap: 18px; }
+
+footer { background: var(--field); color: #d9ebe4; padding: 36px max(5vw, 18px); font-size: 15px; }
+footer .in { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: center; }
+footer a { color: #fff; min-height: 44px; display: inline-flex; align-items: center; }
+footer p { flex: 1 1 320px; }
+
+@media (max-width: 860px) {
+  .split, .install, .two { grid-template-columns: minmax(0, 1fr); }
+  .copy { padding: 20px 0 0; }
+  .copy p { max-width: 46ch; }
+}
+@media (max-width: 600px) {
+  nav { gap: 4px 16px; }
+  .facts, .more { grid-template-columns: minmax(0, 1fr); }
+  dl div { grid-template-columns: minmax(0, 1fr); }
+  .cmd pre { padding: 58px 16px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .played { animation: none; } }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="in">
+    <nav aria-label="주요 메뉴">
+      <a class="name" href="./"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="5" width="36" height="30" rx="6" fill="#eaf3ee"/><rect x="6" y="14" width="28" height="17" rx="2.5" fill="#1f6f5c"/><circle cx="8.5" cy="9.6" r="1.6" fill="#1f6f5c"/><circle cx="13.5" cy="9.6" r="1.6" fill="#1f6f5c"/><path d="M17 18.5v8l7-4z" fill="#ffcf4a"/></svg>Remote Browser</a>
+      <a href="#install">설치</a>
+      <a href="https://github.com/rhkr8521/Remote-Browser">GitHub</a>
+    </nav>
+    <div class="split">
+      <div class="copy">
+        <h1>주소만 치면 서버의 Chrome이 열립니다</h1>
+        <p>프로그램을 따로 깔지 않아도, 쓰던 브라우저에서 서버의 Chrome을 그대로 조작합니다. 유튜브도 소리와 함께 부드럽게 나옵니다.</p>
+        <div class="go"><a class="main" href="#install">apt로 설치하기</a><a href="https://github.com/rhkr8521/Remote-Browser">소스 코드 보기</a></div>
+      </div>
+      <svg class="scene" viewBox="0 0 760 540" role="img" aria-label="내 브라우저 창 안에서 서버의 Chrome이 열려 영상을 재생하는 그림">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a6ea8"/><stop offset=".55" stop-color="#f2a65e"/><stop offset="1" stop-color="#ffd98a"/></linearGradient>
+          <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e79a5b"/><stop offset="1" stop-color="#2b5877"/></linearGradient>
+          <clipPath id="film"><rect x="152" y="196" width="420" height="250" rx="10"/></clipPath>
+        </defs>
+        <path d="M64 44h740v520H64z" fill="#0d4033"/>
+        <!-- 내 브라우저 -->
+        <rect x="40" y="20" width="760" height="560" rx="18" fill="#f4f8f6"/>
+        <g fill="#b9cbc3"><circle cx="68" cy="50" r="7"/><circle cx="91" cy="50" r="7"/><circle cx="114" cy="50" r="7"/></g>
+        <rect x="142" y="31" width="590" height="38" rx="19" fill="#fff" stroke="#c6d6cf" stroke-width="2"/>
+        <text x="164" y="57" font-size="20" fill="#14211d" font-family="IBM Plex Mono, ui-monospace, monospace">http://my-server:8080</text>
+        <!-- 서버의 Chrome -->
+        <rect x="58" y="88" width="720" height="480" rx="10" fill="#d5e4dd"/>
+        <path d="M78 98h196q10 0 10 10v26H68v-26q0-10 10-10z" fill="#fff"/>
+        <circle cx="92" cy="116" r="8" fill="#e2503f"/><path d="M89.500 111.500v9l7-4.500z" fill="#fff"/>
+        <rect x="110" y="111" width="112" height="10" rx="5" fill="#9fb3aa"/>
+        <rect x="58" y="134" width="720" height="434" fill="#fff"/>
+        <rect x="130" y="144" width="602" height="28" rx="14" fill="#e9f0ed"/>
+        <g stroke="#7d9188" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M84 151l-7 7 7 7M102 151l7 7-7 7"/></g>
+        <rect x="150" y="153" width="190" height="10" rx="5" fill="#a9bbb3"/>
+        <!-- 영상 -->
+        <g clip-path="url(#film)">
+          <rect x="152" y="196" width="420" height="160" fill="url(#sky)"/>
+          <circle cx="418" cy="318" r="34" fill="#fff1c4"/>
+          <path d="M152 340q50-58 96-40 34 14 62-16 44-34 92 20 40 22 72-4 50-32 98 24v40H152z" fill="#8d6a83"/>
+          <path d="M152 356q40-60 84-46 28 8 52 46z" fill="#4d4a6e"/><path d="M236 310q28 8 52 46h-40q-2-28-12-46z" fill="#38365a"/>
+          <path d="M470 356q36-66 102-62v62z" fill="#4d4a6e"/>
+          <rect x="152" y="352" width="420" height="94" fill="url(#sea)"/>
+          <g fill="#fff1c4"><rect x="384" y="362" width="68" height="5" rx="2.500"/><rect x="396" y="375" width="50" height="5" rx="2.500"/><rect x="390" y="388" width="42" height="4" rx="2"/><rect x="406" y="401" width="26" height="4" rx="2"/></g>
+          <path d="M252 392h84q-8 20-24 20h-40q-14 0-20-20z" fill="#f4f8f6"/><path d="M296 392h40q-8 20-24 20h-22z" fill="#c9d6d9"/>
+          <path d="M292 318v68h-38q28-24 38-68z" fill="#fff"/><path d="M298 326v60h30q-22-22-30-60z" fill="#e2503f"/>
+          <rect x="152" y="414" width="420" height="32" fill="#0b1a1c" opacity=".55"/>
+          <rect x="178" y="427" width="368" height="6" rx="3" fill="#fff" opacity=".45"/>
+          <rect class="played" x="178" y="427" width="180" height="6" rx="3" fill="#ffcf4a"/>
+        </g>
+        <rect x="152" y="462" width="300" height="14" rx="7" fill="#2c3d37"/>
+        <circle cx="168" cy="504" r="16" fill="#ffcf4a"/><rect x="196" y="492" width="130" height="10" rx="5" fill="#8fa39a"/><rect x="196" y="509" width="86" height="8" rx="4" fill="#c4d2cc"/>
+        <g><rect x="596" y="196" width="150" height="84" rx="8" fill="#e2503f"/><circle cx="671" cy="238" r="22" fill="#ffb3a6"/><rect x="596" y="290" width="118" height="9" rx="4.500" fill="#a9bbb3"/></g>
+        <g><rect x="596" y="318" width="150" height="84" rx="8" fill="#3a6ea8"/><path d="M596 394l46-44 34 30 24-18 46 40v0q0 0-8 0H604q-8 0-8-8z" fill="#a8cbe8"/><rect x="596" y="412" width="96" height="9" rx="4.500" fill="#a9bbb3"/></g>
+        <g><rect x="596" y="440" width="150" height="84" rx="8" fill="#ffcf4a"/><path d="M646 466h50v32h-50z" fill="#b9811a"/></g>
+      </svg>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="band" id="install">
+  <div class="in install">
+    <div>
+      <h2>명령 네 줄이면 준비가 끝납니다</h2>
+      <p class="lead">Ubuntu와 Debian에서 쓸 수 있습니다. x64와 arm64는 자동으로 구분하고, Docker가 없으면 함께 설치합니다.</p>
+      <p class="aside">다른 리눅스에서는 <a href="https://github.com/rhkr8521/Remote-Browser#docker로-직접-설치">Docker Compose로 설치</a>할 수 있습니다.</p>
+    </div>
+    <ol>
+      <li>
+        <h3>저장소를 등록합니다</h3>
+        <p>처음 한 번만 하면 됩니다.</p>
+        <div class="cmd"><pre>curl -fsSL https://rhkr8521.github.io/Remote-Browser/key.gpg | sudo tee /usr/share/keyrings/remote-browser.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.github.io/Remote-Browser stable main" | sudo tee /etc/apt/sources.list.d/remote-browser.list</pre></div>
+      </li>
+      <li>
+        <h3>설치합니다</h3>
+        <div class="cmd"><pre>sudo apt update && sudo apt install remote-browser</pre></div>
+      </li>
+      <li>
+        <h3>비밀번호와 포트를 정합니다</h3>
+        <p>이미지와 Chrome을 내려받느라 몇 분 걸릴 수 있습니다.</p>
+        <div class="cmd"><pre>sudo remote-browser setup</pre></div>
+      </li>
+      <li>
+        <h3>표시된 주소로 접속합니다</h3>
+        <p>다른 PC의 브라우저에 주소를 넣고 로그인하면 Chrome이 바로 나옵니다.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band soft">
+  <div class="in">
+    <h2>영상이 끊기지 않는 데 집중했습니다</h2>
+    <div class="facts">
+      <div><b>60fps</b><p>1080p 화면과 스테레오 소리를 WebRTC로 보냅니다. 서버가 느리면 해상도와 프레임을 알아서 낮춥니다.</p></div>
+      <div><b>포트 1개</b><p>8080번을 TCP와 UDP로 열면 됩니다. UDP가 막힌 곳에서는 TCP로 자동 전환합니다.</p></div>
+      <div><b>x64, arm64</b><p>버전을 낼 때마다 두 종류의 실제 서버에서 설치와 로그인을 시험합니다.</p></div>
+    </div>
+    <div class="more">
+      <div><h3>로그인</h3><p>로그인 전에는 화면과 입력을 모두 서버에서 막습니다. 필요 없으면 설정에서 끌 수 있습니다.</p></div>
+      <div><h3>한글 입력</h3><p>쓰던 입력기로 조합하고, 완성된 글자를 서버로 보냅니다.</p></div>
+      <div><h3>복사와 붙여넣기</h3><p>내 컴퓨터와 서버의 Chrome 사이에서 텍스트를 양방향으로 옮깁니다.</p></div>
+      <div><h3>회선에 맞춘 화질</h3><p>인터넷이 느려지면 화질을 낮춰 재생을 이어 가고, 회복되면 되돌립니다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="in two">
+    <div>
+      <h2>자주 쓰는 명령</h2>
+      <dl>
+        <div><dt>sudo remote-browser status</dt><dd>상태와 접속 주소 보기</dd></div>
+        <div><dt>sudo remote-browser restart</dt><dd>다시 시작하고 Chrome을 최신으로 업데이트</dd></div>
+        <div><dt>sudo remote-browser password</dt><dd>비밀번호 바꾸기</dd></div>
+        <div><dt>sudo remote-browser config</dt><dd>설정 편집</dd></div>
+        <div><dt>sudo remote-browser logs</dt><dd>로그 보기</dd></div>
+      </dl>
+    </div>
+    <div>
+      <h2>쓰기 전에 확인하세요</h2>
+      <ul>
+        <li><b>인터넷에 공개한다면 HTTPS로 접속하세요.</b> 같은 포트에서 바로 됩니다. 기본 인증서는 자체 서명이라 처음에 경고가 나옵니다.</li>
+        <li><b>여러 명이 접속하면 같은 화면을 함께 씁니다.</b> 사용자별로 나뉘지 않습니다.</li>
+        <li><b>비밀번호는 믿는 사람에게만 알려 주세요.</b> 로그인한 사람은 서버가 접근할 수 있는 내부망도 볼 수 있습니다.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="in">
+    <p>Chrome은 설치할 때 Google 공식 저장소에서 받습니다. Google Chrome은 Google LLC의 상표이며, 이 프로젝트는 Google과 관련이 없습니다.</p>
+    <a href="https://github.com/rhkr8521/Remote-Browser/releases">버전 기록</a>
+    <a href="https://github.com/rhkr8521/Remote-Browser/issues">문제 신고</a>
+  </div>
+</footer>
+
+<script>
+for (const box of document.querySelectorAll('.cmd')) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = '복사';
+  b.setAttribute('aria-live', 'polite');
+  b.onclick = async () => {
+    const pre = box.querySelector('pre');
+    try {
+      await navigator.clipboard.writeText(pre.textContent);
+      b.textContent = '복사됨';
+    } catch {
+      getSelection().selectAllChildren(pre);
+      b.textContent = '선택됨';
+    }
+    setTimeout(() => { b.textContent = '복사'; }, 1600);
+  };
+  box.append(b);
+}
+</script>
+</body>
+</html>

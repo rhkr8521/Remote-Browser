@@ -7,11 +7,11 @@
 저장소를 한 번 등록합니다.
 
 ```bash
-curl -fsSL https://rhkr8521.github.io/remote-browser/key.gpg | sudo tee /usr/share/keyrings/remote-browser.gpg >/dev/null
+curl -fsSL https://rhkr8521.github.io/Remote-Browser/key.gpg | sudo tee /usr/share/keyrings/remote-browser.gpg >/dev/null
 ```
 
 ```bash
-echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.github.io/remote-browser stable main" | sudo tee /etc/apt/sources.list.d/remote-browser.list
+echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.github.io/Remote-Browser stable main" | sudo tee /etc/apt/sources.list.d/remote-browser.list
 ```
 
 설치하고 시작합니다. Docker가 없으면 함께 설치됩니다.

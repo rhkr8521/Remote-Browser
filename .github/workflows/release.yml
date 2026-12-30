@@ -26,10 +26,11 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
       TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Image name (registries only accept lower case)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - name: Build
         run: docker build --pull -t "$IMAGE:${TAG#v}-${{ matrix.arch }}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
       - name: Test
@@ -57,9 +58,10 @@ jobs:
     permissions:
       packages: write
     steps:
+      - name: Image name (registries only accept lower case)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - name: Combine x64 and arm64 into one tag
         env:
-          IMAGE: ghcr.io/${{ github.repository }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -95,6 +97,7 @@ jobs:
           key=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
           packaging/build-deb.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" debs
           packaging/build-repo.sh debs site "$key"
+          cp packaging/site/index.html server/web/icon.svg site/
           rm -rf "$GNUPGHOME"
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -118,6 +121,7 @@ jobs:
       - name: Install with apt like a user would
         run: |
           url=https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}
+          curl -fsSL "$url/" | grep -q "$url/key.gpg"
           curl -fsSL "$url/key.gpg" | sudo tee /usr/share/keyrings/remote-browser.gpg >/dev/null
           echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] $url stable main" | sudo tee /etc/apt/sources.list.d/remote-browser.list
           for i in $(seq 20); do
