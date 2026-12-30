@@ -37,7 +37,8 @@ type Server struct {
 
 	resize       sync.Mutex // 아래 값과 화면 크기를 지킨다
 	limit        *limiter
-	wantW, wantH int
+	wantW, wantH int // 사용자의 창 크기
+	outW, outH   int // 보내는 영상 크기
 }
 
 type Client struct {
@@ -282,7 +283,9 @@ func (c *Client) handle(m *message) {
 			return
 		}
 		c.peer = p
-		c.push(map[string]any{"t": "answer", "sdp": sdp})
+		s.resize.Lock()
+		c.push(map[string]any{"t": "answer", "sdp": sdp, "w": s.desktop.w, "h": s.desktop.h})
+		s.resize.Unlock()
 	case "size":
 		s.setSize(m.W, m.H)
 	case "m":
@@ -335,26 +338,31 @@ func (s *Server) setSize(w, h int) {
 	s.applySize()
 }
 
-// applySize는 요청한 크기를 현재 한도에 맞춰 적용한다. resize를 잡고 불러야 한다.
+// applySize는 화면을 사용자의 창 크기에 맞춘다. 서버가 느리면 Chrome의 크기는
+// 그대로 두고 보내는 영상만 줄인다. resize를 잡고 불러야 한다.
 func (s *Server) applySize() {
-	w, h := fitSize(s.wantW, s.wantH, s.limit.pixels)
+	d := s.desktop
+	w, h := fitSize(s.wantW, s.wantH, maxW*maxH)
+	ow, oh := fitSize(w, h, s.limit.pixels)
 	hz := s.limit.fps
-	if w == s.desktop.w && h == s.desktop.h && hz == s.desktop.hz {
+	if w == d.w && h == d.h && hz == d.hz && ow == s.outW && oh == s.outH {
 		return
 	}
 	s.stream.pauseCapture(func() {
-		if s.desktop.resize(w, h, hz) {
-			s.stream.fps.Store(int32(hz))
-		}
+		d.resize(w, h, hz)
+		s.outW, s.outH = fitSize(d.w, d.h, s.limit.pixels)
+		s.stream.setOutput(s.outW, s.outH, s.outW < d.w)
+		s.stream.fps.Store(int32(d.hz))
 	})
 	s.stream.needKey.Store(true)
+	s.broadcast(map[string]any{"t": "size", "w": d.w, "h": d.h})
 }
 
 // stat은 디버그 화면에 보여 줄 서버 쪽 정보다.
 func (s *Server) stat() map[string]any {
 	h, enc := s.health.get(), s.stream.profile.Enc
 	s.resize.Lock()
-	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.desktop.w < min(maxW, s.wantW)&^1
+	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.outW < s.desktop.w
 	s.resize.Unlock()
 	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware,
 		"captured": h.Captured, "drawn": h.Drawn, "hz": hz, "cpu": h.CPU, "chromeGPU": h.ChromeGPU, "limited": limited}

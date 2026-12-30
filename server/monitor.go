@@ -157,10 +157,10 @@ func (s *Server) monitor() {
 			continue
 		}
 		s.resize.Lock()
-		changed := s.limit.step(s.desktop.w*s.desktop.h, h.Captured, h.CPU)
+		changed := s.limit.step(s.outW*s.outH, h.Captured, h.CPU)
 		if changed {
 			s.applySize()
-			log.Printf("서버 부하에 맞춰 화면을 %d×%d, %d fps로 바꿉니다 (CPU %d%%, 인코딩 %d fps)", s.desktop.w, s.desktop.h, s.limit.fps, h.CPU, h.Captured)
+			log.Printf("서버 부하에 맞춰 영상을 %d×%d, %d fps로 바꿉니다 (CPU %d%%, 인코딩 %d fps)", s.outW, s.outH, s.limit.fps, h.CPU, h.Captured)
 		}
 		s.resize.Unlock()
 	}

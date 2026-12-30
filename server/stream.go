@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,7 @@ type Streamer struct {
 	wake  *sync.Cond
 
 	captureMu sync.Mutex // 화면 캡처 중이거나 크기를 바꾸는 동안 잡는다
+	scale     string     // 화면을 줄여서 보낼 때 캡처 뒤에 붙이는 단계. captureMu로 지킨다
 	hold      atomic.Int32
 	needKey   atomic.Bool
 	fps       atomic.Int32 // 목표 프레임. 서버가 버거우면 낮아진다
@@ -149,7 +151,7 @@ func (s *Streamer) captureVideo(pack rtp.Packetizer) error {
 	s.captureMu.Lock()
 	defer s.captureMu.Unlock()
 	kbps := s.targetKbps()
-	src := fmt.Sprintf("ximagesrc use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.fps.Load())
+	src := fmt.Sprintf("ximagesrc use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.fps.Load()) + s.scale
 	p, err := NewPipeline(s.profile.Enc.pipeline(src, kbps))
 	if err != nil {
 		return err
@@ -224,6 +226,15 @@ func (s *Streamer) audioLoop() {
 			s.audio.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts}, Payload: f.Data})
 		}
 		p.Close()
+	}
+}
+
+// setOutput은 보내는 영상의 크기를 정한다. pauseCapture 안에서 불러야 한다.
+func (s *Streamer) setOutput(w, h int, scaled bool) {
+	s.scale = ""
+	if scaled {
+		s.scale = fmt.Sprintf(" ! videoscale method=bilinear add-borders=false n-threads=%d ! video/x-raw,width=%d,height=%d,pixel-aspect-ratio=1/1",
+			max(1, min(4, runtime.NumCPU()/2)), w, h)
 	}
 }
 

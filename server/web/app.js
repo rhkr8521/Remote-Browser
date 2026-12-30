@@ -7,7 +7,7 @@ const T = ko ? {
   wrong: '로그인 정보가 맞지 않습니다.', wait: (s) => `로그인 시도가 너무 많습니다. ${s}초 뒤에 다시 시도하세요.`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
-    drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', limited: '서버 속도에 맞춰 해상도나 프레임을 낮춤', full: '없음',
+    drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본', limited: '서버 속도에 맞춰 영상 해상도나 프레임을 낮춤', full: '없음',
   },
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
@@ -16,7 +16,7 @@ const T = ko ? {
   wrong: 'Those login details are not correct.', wait: (s) => `Too many attempts. Try again in ${s} seconds.`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
-    drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', limited: 'Resolution or frame rate lowered to match server speed', full: 'None',
+    drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original', limited: 'Video resolution or frame rate lowered to match server speed', full: 'None',
   },
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
   media: (p) => `Video cannot connect. Check that port ${p} (UDP or TCP) is open on the server.`,
@@ -134,6 +134,7 @@ async function negotiate() {
 }
 
 async function onMessage(m) {
+  if (m.w) desk = { w: m.w, h: m.h };
   if (m.t === 'answer' && pc) await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
   else if (m.t === 'error') setTimeout(negotiate, 2000);
   else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
@@ -165,9 +166,11 @@ new ResizeObserver(() => {
 }).observe(screenEl);
 
 /* ---------- 마우스 ---------- */
+// 원격 화면의 실제 크기. 서버가 느리면 영상은 이보다 작게 올 수 있다.
+let desk = null;
 function pos(e) {
   const bw = screenEl.clientWidth, bh = screenEl.clientHeight;
-  const vw = video.videoWidth || bw, vh = video.videoHeight || bh;
+  const { w: vw, h: vh } = desk || { w: video.videoWidth || bw, h: video.videoHeight || bh };
   const k = Math.min(bw / vw, bh / vh);
   const clamp = (v, max) => Math.max(0, Math.min(max - 1, Math.round(v)));
   return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - (bh - vh * k) / 2) / k, vh) };
@@ -313,7 +316,8 @@ $('b-stats').onclick = () => {
 function renderStats(s, sv) {
   if ($('stats').hidden) return;
   const d = T.d, gpu = (on) => (on ? d.gpu : d.soft);
-  const rows = [[d.play, `${s.fps} fps · ${s.width}×${s.height}`]];
+  const small = desk && desk.w > s.width;
+  const rows = [[d.play, `${s.fps} fps · ${s.width}×${s.height}${small ? ` (${d.orig} ${desk.w}×${desk.h})` : ''}`]];
   if (sv.enc) rows.push(
     [d.draw, d.drawn(sv.drawn, sv.hz)],
     [d.encode, `${sv.captured} fps · ${gpu(sv.hw)} (${sv.enc})`],
