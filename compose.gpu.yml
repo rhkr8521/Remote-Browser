@@ -1,0 +1,5 @@
+# Intel/AMD GPU가 있는 리눅스 PC용: docker compose -f compose.yml -f compose.gpu.yml up -d
+services:
+  browser:
+    devices:
+      - /dev/dri:/dev/dri

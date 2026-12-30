@@ -1,0 +1,33 @@
+services:
+  browser:
+    image: ${IMAGE:-ghcr.io/rhkr8521/remote-browser:latest}
+    build: .
+    container_name: remote-browser
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}/tcp"
+      - "${PORT:-8080}:${PORT:-8080}/udp"
+    environment:
+      PORT: ${PORT:-8080}
+      AUTH: ${AUTH:-true}
+      LOGIN_USER: ${LOGIN_USER:-}
+      PASSWORD: ${PASSWORD:-}
+      PUBLIC_IP: ${PUBLIC_IP:-}
+      START_URL: ${START_URL:-https://www.google.com}
+      BROWSER_LANG: ${BROWSER_LANG:-ko}
+      TZ: ${TZ:-Asia/Seoul}
+      ENCODER: ${ENCODER:-auto}
+      FPS: ${FPS:-60}
+      MAX_BITRATE: ${MAX_BITRATE:-12000}
+      FORCE_HTTPS: ${FORCE_HTTPS:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    volumes:
+      - data:/data
+    shm_size: 1gb
+    stop_grace_period: 15s
+    security_opt:
+      # Chrome이 자체 보안 샌드박스를 만들 수 있게 한다.
+      - seccomp=unconfined
+
+volumes:
+  data:

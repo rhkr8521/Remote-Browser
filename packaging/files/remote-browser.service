@@ -1,0 +1,19 @@
+[Unit]
+Description=Remote Browser
+Documentation=https://github.com/@REPO@
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+ConditionPathExists=/etc/remote-browser/config.env
+
+[Service]
+ExecStartPre=/usr/bin/remote-browser _pull
+ExecStart=/usr/bin/remote-browser _run
+ExecStop=/usr/bin/docker stop -t 15 remote-browser
+TimeoutStartSec=30min
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+Package: remote-browser
+Version: @VERSION@
+Architecture: all
+Maintainer: @MAINTAINER@
+Section: web
+Priority: optional
+Depends: docker.io | docker-ce | moby-engine, bash (>= 4.4), curl, iproute2, systemd
+Homepage: https://github.com/@REPO@
+Description: Chrome in your browser, streamed from your own server
+ Open one address, log in, and use a Chrome that runs on the server.
+ Video and sound are streamed over WebRTC at up to 1080p 60 fps.
+ .
+ The browser runs in a Docker container for amd64 and arm64. The image is
+ downloaded the first time the service starts.

@@ -1,0 +1,323 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"log"
+	"os/exec"
+	"sync"
+	"time"
+
+	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/xfixes"
+	"github.com/jezek/xgb/xproto"
+	"github.com/jezek/xgb/xtest"
+)
+
+// 브라우저의 KeyboardEvent.code → X 키코드 (US 배열 기준)
+var keycodes = map[string]byte{
+	"Escape": 9, "Digit1": 10, "Digit2": 11, "Digit3": 12, "Digit4": 13, "Digit5": 14, "Digit6": 15, "Digit7": 16,
+	"Digit8": 17, "Digit9": 18, "Digit0": 19, "Minus": 20, "Equal": 21, "Backspace": 22, "Tab": 23,
+	"KeyQ": 24, "KeyW": 25, "KeyE": 26, "KeyR": 27, "KeyT": 28, "KeyY": 29, "KeyU": 30, "KeyI": 31, "KeyO": 32, "KeyP": 33,
+	"BracketLeft": 34, "BracketRight": 35, "Enter": 36, "ControlLeft": 37,
+	"KeyA": 38, "KeyS": 39, "KeyD": 40, "KeyF": 41, "KeyG": 42, "KeyH": 43, "KeyJ": 44, "KeyK": 45, "KeyL": 46,
+	"Semicolon": 47, "Quote": 48, "Backquote": 49, "ShiftLeft": 50, "Backslash": 51,
+	"KeyZ": 52, "KeyX": 53, "KeyC": 54, "KeyV": 55, "KeyB": 56, "KeyN": 57, "KeyM": 58,
+	"Comma": 59, "Period": 60, "Slash": 61, "ShiftRight": 62, "NumpadMultiply": 63, "AltLeft": 64, "Space": 65,
+	"F1": 67, "F2": 68, "F3": 69, "F4": 70, "F5": 71, "F6": 72, "F7": 73, "F8": 74, "F9": 75, "F10": 76,
+	"Numpad7": 79, "Numpad8": 80, "Numpad9": 81, "NumpadSubtract": 82, "Numpad4": 83, "Numpad5": 84, "Numpad6": 85,
+	"NumpadAdd": 86, "Numpad1": 87, "Numpad2": 88, "Numpad3": 89, "Numpad0": 90, "NumpadDecimal": 91,
+	"F11": 95, "F12": 96, "NumpadEnter": 104, "ControlRight": 105, "NumpadDivide": 106, "AltRight": 108,
+	"Home": 110, "ArrowUp": 111, "PageUp": 112, "ArrowLeft": 113, "ArrowRight": 114, "End": 115, "ArrowDown": 116,
+	"PageDown": 117, "Insert": 118, "Delete": 119, "MetaLeft": 133, "MetaRight": 134, "ContextMenu": 135,
+}
+
+const (
+	keyCtrl  = 37
+	keyShift = 50
+	keyV     = 55
+)
+
+type keyRef struct {
+	code  byte
+	shift bool
+}
+
+type Input struct {
+	mu    sync.Mutex
+	x     *xgb.Conn
+	root  xproto.Window
+	syms  map[xproto.Keysym]keyRef
+	spare []byte // 배열에 없는 글자(한글 등)를 임시로 할당할 빈 키코드
+	used  map[xproto.Keysym]byte
+	owner map[byte]xproto.Keysym
+	next  int
+	held  map[byte]int
+	per   int
+}
+
+func newInput() (*Input, error) {
+	xgb.Logger.SetOutput(io.Discard) // 인증 파일이 없다는 안내가 매번 찍히는 것을 막는다
+	x, err := xgb.NewConn()
+	if err != nil {
+		return nil, err
+	}
+	if err := xtest.Init(x); err != nil {
+		return nil, err
+	}
+	setup := xproto.Setup(x)
+	in := &Input{x: x, root: setup.DefaultScreen(x).Root, syms: map[xproto.Keysym]keyRef{},
+		used: map[xproto.Keysym]byte{}, owner: map[byte]xproto.Keysym{}, held: map[byte]int{}}
+	lo, hi := setup.MinKeycode, setup.MaxKeycode
+	m, err := xproto.GetKeyboardMapping(x, lo, byte(hi-lo+1)).Reply()
+	if err != nil {
+		return nil, err
+	}
+	in.per = int(m.KeysymsPerKeycode)
+	for i := 0; i*in.per < len(m.Keysyms); i++ {
+		row := m.Keysyms[i*in.per : (i+1)*in.per]
+		code := byte(int(lo) + i)
+		empty := true
+		for _, s := range row {
+			empty = empty && s == 0
+		}
+		if empty {
+			in.spare = append(in.spare, code)
+			continue
+		}
+		for lvl := 0; lvl < 2 && lvl < len(row); lvl++ {
+			if _, dup := in.syms[row[lvl]]; row[lvl] != 0 && !dup {
+				in.syms[row[lvl]] = keyRef{code, lvl == 1}
+			}
+		}
+	}
+	return in, nil
+}
+
+func (in *Input) fake(typ, detail byte, x, y int) {
+	xtest.FakeInput(in.x, typ, detail, 0, in.root, int16(x), int16(y), 0)
+}
+
+func (in *Input) move(x, y int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.fake(xproto.MotionNotify, 0, x, y)
+}
+
+func (in *Input) button(b byte, down bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.fake(map[bool]byte{true: xproto.ButtonPress, false: xproto.ButtonRelease}[down], b, 0, 0)
+}
+
+func (in *Input) wheel(dx, dy int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	turn := func(n int, neg, pos byte) {
+		b := pos
+		if n < 0 {
+			n, b = -n, neg
+		}
+		for i := 0; i < min(n, 20); i++ {
+			in.fake(xproto.ButtonPress, b, 0, 0)
+			in.fake(xproto.ButtonRelease, b, 0, 0)
+		}
+	}
+	turn(dy, 4, 5)
+	turn(dx, 6, 7)
+}
+
+func (in *Input) press(code byte)   { in.fake(xproto.KeyPress, code, 0, 0) }
+func (in *Input) release(code byte) { in.fake(xproto.KeyRelease, code, 0, 0) }
+
+func (in *Input) key(code byte, down bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if down {
+		if in.held[code] > 0 { // 키 반복
+			in.release(code)
+		}
+		in.held[code] = 1
+		in.press(code)
+	} else {
+		delete(in.held, code)
+		in.release(code)
+	}
+}
+
+// text는 현재 배열과 상관없이 어떤 글자든 입력한다.
+func (in *Input) text(s string) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	shiftHeld := in.held[keyShift] > 0
+	for _, r := range s {
+		var ref keyRef
+		switch {
+		case r == '\n' || r == '\r':
+			ref = keyRef{code: keycodes["Enter"]}
+		case r == '\t':
+			ref = keyRef{code: keycodes["Tab"]}
+		case r < 0x20:
+			continue
+		default:
+			sym := xproto.Keysym(r)
+			if r > 0xff {
+				sym = xproto.Keysym(0x01000000 | uint32(r))
+			}
+			var ok bool
+			if ref, ok = in.syms[sym]; !ok {
+				if len(in.spare) == 0 {
+					continue
+				}
+				ref = keyRef{code: in.assign(sym)}
+			}
+		}
+		if ref.shift != shiftHeld {
+			if ref.shift {
+				in.press(keyShift)
+			} else {
+				in.release(keyShift)
+			}
+		}
+		in.press(ref.code)
+		in.release(ref.code)
+		if ref.shift != shiftHeld {
+			if ref.shift {
+				in.release(keyShift)
+			} else {
+				in.press(keyShift)
+			}
+		}
+	}
+	in.x.Sync()
+}
+
+func (in *Input) assign(sym xproto.Keysym) byte {
+	if c, ok := in.used[sym]; ok {
+		return c
+	}
+	c := in.spare[in.next%len(in.spare)]
+	in.next++
+	if old, ok := in.owner[c]; ok {
+		delete(in.used, old)
+		// 앞서 보낸 글자를 Chrome이 처리하기 전에 키를 재사용하면 글자가 바뀐다.
+		in.x.Sync()
+		time.Sleep(25 * time.Millisecond)
+	}
+	in.used[sym], in.owner[c] = c, sym
+	row := make([]xproto.Keysym, in.per)
+	row[0] = sym
+	if in.per > 1 {
+		row[1] = sym
+	}
+	xproto.ChangeKeyboardMapping(in.x, 1, xproto.Keycode(c), byte(in.per), row)
+	in.x.Sync()
+	time.Sleep(4 * time.Millisecond)
+	return c
+}
+
+func (in *Input) paste(s string) {
+	if s != "" {
+		cmd := exec.Command("xclip", "-selection", "clipboard", "-in")
+		cmd.Stdin = bytes.NewReader([]byte(s))
+		if err := cmd.Run(); err != nil {
+			log.Printf("클립보드 설정 실패: %v", err)
+			return
+		}
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	ctrl := in.held[keyCtrl] > 0
+	if !ctrl {
+		in.press(keyCtrl)
+	}
+	in.press(keyV)
+	in.release(keyV)
+	if !ctrl {
+		in.release(keyCtrl)
+	}
+}
+
+func readClipboard() string {
+	cmd := exec.Command("timeout", "2", "xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING")
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(out, 1<<20))
+	io.Copy(io.Discard, out)
+	if cmd.Wait() != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// watchX는 커서 모양과 클립보드가 바뀔 때마다 알려 준다.
+func watchX(onCursor func(cursorMsg), onClipboard func(string)) error {
+	x, err := xgb.NewConn()
+	if err != nil {
+		return err
+	}
+	if err := xfixes.Init(x); err != nil {
+		return err
+	}
+	if _, err := xfixes.QueryVersion(x, 5, 0).Reply(); err != nil {
+		return err
+	}
+	root := xproto.Setup(x).DefaultScreen(x).Root
+	atom, err := xproto.InternAtom(x, false, 9, "CLIPBOARD").Reply()
+	if err != nil {
+		return err
+	}
+	xfixes.SelectCursorInput(x, root, xfixes.CursorNotifyMaskDisplayCursor)
+	xfixes.SelectSelectionInput(x, root, atom.Atom, xfixes.SelectionEventMaskSetSelectionOwner)
+	go func() {
+		for {
+			ev, err := x.WaitForEvent()
+			if ev == nil && err == nil {
+				return
+			}
+			switch ev.(type) {
+			case xfixes.CursorNotifyEvent:
+				if c, err := xfixes.GetCursorImage(x).Reply(); err == nil {
+					onCursor(encodeCursor(c))
+				}
+			case xfixes.SelectionNotifyEvent:
+				go func() {
+					if s := readClipboard(); s != "" {
+						onClipboard(s)
+					}
+				}()
+			}
+		}
+	}()
+	return nil
+}
+
+type cursorMsg struct {
+	T   string `json:"t"`
+	Img string `json:"img"`
+	X   int    `json:"x"`
+	Y   int    `json:"y"`
+}
+
+func encodeCursor(c *xfixes.GetCursorImageReply) cursorMsg {
+	w, h := int(c.Width), int(c.Height)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	visible := false
+	for i := 0; i < w*h && i < len(c.CursorImage); i++ {
+		p := c.CursorImage[i]
+		visible = visible || p>>24 != 0
+		img.SetRGBA(i%w, i/w, color.RGBA{byte(p >> 16), byte(p >> 8), byte(p), byte(p >> 24)})
+	}
+	if !visible {
+		return cursorMsg{T: "cursor"}
+	}
+	var b bytes.Buffer
+	png.Encode(&b, img)
+	return cursorMsg{"cursor", base64.StdEncoding.EncodeToString(b.Bytes()), int(c.Xhot), int(c.Yhot)}
+}

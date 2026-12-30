@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Remote Browser</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="login" hidden>
+  <form id="login-form">
+    <img src="icon.svg" alt="" width="40" height="40">
+    <h1>Remote Browser</h1>
+    <label id="user-row" hidden><span data-t="user"></span><input id="user" autocomplete="username" autocapitalize="off"></label>
+    <label><span data-t="password"></span><input id="password" type="password" autocomplete="current-password" required></label>
+    <button data-t="login"></button>
+    <p id="login-error" role="alert"></p>
+    <p id="insecure" hidden><span data-t="insecure"></span> <a id="https-link" data-t="useHttps"></a></p>
+  </form>
+</main>
+<div id="screen" hidden>
+  <video id="video" autoplay playsinline></video>
+  <textarea id="keys" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Remote keyboard"></textarea>
+  <div id="notice" role="status"></div>
+  <button id="unmute" hidden data-t="unmute"></button>
+  <pre id="stats" hidden></pre>
+  <nav id="bar">
+    <button id="b-full" data-t="full"></button>
+    <button id="b-stats" data-t="stats"></button>
+    <button id="b-logout" data-t="logout" hidden></button>
+  </nav>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

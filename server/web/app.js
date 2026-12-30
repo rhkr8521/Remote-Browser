@@ -1,0 +1,341 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const ko = navigator.language.startsWith('ko');
+document.documentElement.lang = ko ? 'ko' : 'en';
+const T = ko ? {
+  user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', full: '전체 화면', stats: '연결 정보', logout: '로그아웃',
+  wrong: '로그인 정보가 맞지 않습니다.', wait: (s) => `로그인 시도가 너무 많습니다. ${s}초 뒤에 다시 시도하세요.`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
+  insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
+  media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
+} : {
+  user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', full: 'Full screen', stats: 'Connection info', logout: 'Log out',
+  wrong: 'Those login details are not correct.', wait: (s) => `Too many attempts. Try again in ${s} seconds.`, net: 'Cannot reach the server. Try again shortly.',
+  insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
+  media: (p) => `Video cannot connect. Check that port ${p} (UDP or TCP) is open on the server.`,
+};
+document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = T[e.dataset.t]; });
+
+const video = $('video'), keys = $('keys'), screenEl = $('screen');
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+let ws, pc, retry = 0, retryTimer, mediaTimer, active = false;
+
+/* ---------- 로그인 ---------- */
+async function boot() {
+  let st;
+  try { st = await (await fetch('api/status')).json(); } catch { setTimeout(boot, 2000); return; }
+  $('b-logout').hidden = !st.auth;
+  if (st.ok) return startScreen();
+  active = false;
+  screenEl.hidden = true;
+  $('login').hidden = false;
+  $('user-row').hidden = !st.user;
+  if (!window.isSecureContext) {
+    $('insecure').hidden = false;
+    $('https-link').href = 'https://' + location.host + '/';
+  }
+  (st.user ? $('user') : $('password')).focus();
+}
+
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector('button'), err = $('login-error');
+  btn.disabled = true;
+  err.textContent = '';
+  try {
+    const r = await fetch('api/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: $('user').value, password: $('password').value }),
+    });
+    if (r.ok) { $('password').value = ''; startScreen(); }
+    else if (r.status === 429) err.textContent = T.wait((await r.json()).seconds);
+    else err.textContent = T.wrong;
+  } catch { err.textContent = T.net; }
+  btn.disabled = false;
+});
+
+$('b-logout').onclick = async () => {
+  active = false;
+  await fetch('api/logout', { method: 'POST' }).catch(() => {});
+  location.reload();
+};
+
+/* ---------- 연결 ---------- */
+function startScreen() {
+  $('login').hidden = true;
+  screenEl.hidden = false;
+  active = true;
+  notice(T.connecting);
+  connect();
+  keys.focus();
+}
+
+function notice(t) { $('notice').textContent = t || ''; }
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+const viewSize = () => ({ w: Math.round(screenEl.clientWidth), h: Math.round(screenEl.clientHeight) });
+
+function connect() {
+  clearTimeout(retryTimer);
+  const s = ws = new WebSocket(location.href.replace(/^http/, 'ws').replace(/[?#].*$/, '').replace(/[^/]*$/, 'ws'));
+  s.onopen = () => { retry = 0; negotiate(); };
+  s.onmessage = (e) => onMessage(JSON.parse(e.data));
+  s.onclose = async () => {
+    if (s !== ws || !active) return;
+    closePeer();
+    notice(T.retry);
+    try {
+      const st = await (await fetch('api/status')).json();
+      if (!st.ok) return boot(); // 세션이 만료되면 로그인 화면으로
+    } catch { /* 서버가 아직 꺼져 있음 */ }
+    retryTimer = setTimeout(connect, Math.min(500 * 2 ** retry++, 5000));
+  };
+}
+
+function closePeer() {
+  clearTimeout(mediaTimer);
+  if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
+}
+
+async function negotiate() {
+  closePeer();
+  const p = pc = new RTCPeerConnection();
+  const stream = new MediaStream();
+  for (const kind of ['video', 'audio']) {
+    const r = p.addTransceiver(kind, { direction: 'recvonly' }).receiver;
+    // 버퍼를 짧게 두어 반응 속도를 지키면서 작은 흔들림은 흡수한다.
+    if ('jitterBufferTarget' in r) r.jitterBufferTarget = 40;
+  }
+  // 서버가 보내는 지연 측정 패킷에 최근 수신 속도를 붙여 바로 되돌려 준다.
+  const probe = p.createDataChannel('probe', { ordered: false, maxRetransmits: 0 });
+  probe.onmessage = (e) => { if (probe.readyState === 'open') probe.send(e.data + ' ' + recvKbps); };
+  p.ontrack = (e) => {
+    stream.addTrack(e.track);
+    if (video.srcObject !== stream) video.srcObject = stream;
+    play();
+  };
+  p.onconnectionstatechange = () => {
+    if (p !== pc) return;
+    if (p.connectionState === 'connected') { clearTimeout(mediaTimer); notice(''); }
+    if (p.connectionState === 'disconnected') notice(T.retry);
+    if (p.connectionState === 'failed') { notice(T.retry); setTimeout(() => { if (p === pc) negotiate(); }, 1000); }
+  };
+  mediaTimer = setTimeout(() => notice(T.media(location.port || '8080')), 10000);
+  const offer = await p.createOffer();
+  offer.sdp = offer.sdp.replace(/(a=fmtp:\d+ [^\r\n]*useinbandfec=1)/g, '$1;stereo=1');
+  await p.setLocalDescription(offer);
+  send({ t: 'offer', sdp: p.localDescription.sdp, host: location.hostname, ...viewSize() });
+}
+
+async function onMessage(m) {
+  if (m.t === 'answer' && pc) await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+  else if (m.t === 'error') setTimeout(negotiate, 2000);
+  else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
+  else if (m.t === 'clip') setClipboard(m.s);
+  else if (m.t === 'stat') server = m;
+}
+
+async function play() {
+  try {
+    video.muted = false;
+    await video.play();
+    $('unmute').hidden = true;
+  } catch (e) {
+    if (e.name !== 'NotAllowedError') return;
+    video.muted = true; // 브라우저가 클릭 전 소리 재생을 막은 경우
+    $('unmute').hidden = false;
+    video.play().catch(() => {});
+  }
+}
+function unmute() {
+  if (!$('unmute').hidden) { video.muted = false; video.play().catch(() => {}); $('unmute').hidden = true; }
+}
+$('unmute').onclick = () => { unmute(); keys.focus(); };
+
+let sizeTimer;
+new ResizeObserver(() => {
+  clearTimeout(sizeTimer);
+  sizeTimer = setTimeout(() => { if (active) send({ t: 'size', ...viewSize() }); }, 250);
+}).observe(screenEl);
+
+/* ---------- 마우스 ---------- */
+function pos(e) {
+  const bw = screenEl.clientWidth, bh = screenEl.clientHeight;
+  const vw = video.videoWidth || bw, vh = video.videoHeight || bh;
+  const k = Math.min(bw / vw, bh / vh);
+  const clamp = (v, max) => Math.max(0, Math.min(max - 1, Math.round(v)));
+  return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - (bh - vh * k) / 2) / k, vh) };
+}
+const onUI = (e) => e.target.closest('#bar, #unmute');
+screenEl.addEventListener('pointermove', (e) => { if (!onUI(e)) send({ t: 'm', ...pos(e) }); });
+screenEl.addEventListener('pointerdown', (e) => {
+  flushClipboard();
+  if (onUI(e)) return;
+  e.preventDefault();
+  unmute();
+  screenEl.setPointerCapture(e.pointerId);
+  // 한글 조합 중에 클릭하면 조합하던 글자를 먼저 확정한다.
+  if (keys.classList.contains('composing')) keys.blur();
+  keys.style.left = Math.min(e.clientX, screenEl.clientWidth - 120) + 'px';
+  keys.style.top = Math.min(e.clientY + 14, screenEl.clientHeight - 30) + 'px';
+  keys.focus({ preventScroll: true });
+  send({ t: 'b', b: e.button, d: true, ...pos(e) });
+});
+screenEl.addEventListener('pointerup', (e) => { if (!onUI(e)) send({ t: 'b', b: e.button, d: false, ...pos(e) }); });
+screenEl.addEventListener('pointercancel', () => send({ t: 'up' }));
+screenEl.addEventListener('contextmenu', (e) => e.preventDefault());
+let wx = 0, wy = 0;
+screenEl.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const unit = e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? 600 : 1;
+  wx += e.deltaX * unit; wy += e.deltaY * unit;
+  const x = Math.trunc(wx / 90), y = Math.trunc(wy / 90);
+  if (x || y) { wx -= x * 90; wy -= y * 90; send({ t: 'w', x, y }); }
+}, { passive: false });
+
+/* ---------- 키보드 ---------- */
+const US = {
+  Backquote: '`~', Minus: '-_', Equal: '=+', BracketLeft: '[{', BracketRight: ']}', Backslash: '\\|', Semicolon: ';:',
+  Quote: '\'"', Comma: ',<', Period: '.>', Slash: '/?', Space: '  ',
+};
+'1!2@3#4$5%6^7&8*9(0)'.match(/../g).forEach((p) => { US['Digit' + p[0]] = p; });
+for (const c of 'abcdefghijklmnopqrstuvwxyz') US['Key' + c.toUpperCase()] = c + c.toUpperCase();
+const NAMED = /^(Escape|Backspace|Tab|Enter|Control(Left|Right)|Shift(Left|Right)|Alt(Left|Right)|Meta(Left|Right)|F\d+|Home|End|PageUp|PageDown|Arrow\w+|Insert|Delete|ContextMenu|Numpad\w+)$/;
+const down = new Set();
+const mapCode = (c) => (mac && c.startsWith('Meta') ? 'ControlLeft' : c); // Mac의 Cmd는 원격에서 Ctrl
+const press = (c) => { c = mapCode(c); down.add(c); send({ t: 'k', c, d: true }); };
+const release = (c) => { if (down.delete(c)) send({ t: 'k', c, d: false }); };
+// 창을 오가면 Ctrl 같은 키의 눌림 상태가 어긋날 수 있어 키를 보낼 때마다 맞춘다.
+function syncMods(e) {
+  if (/^(Control|Shift|Alt|Meta)/.test(e.code)) return;
+  for (const [name, on] of [['Control', e.ctrlKey || (mac && e.metaKey)], ['Shift', e.shiftKey], ['Alt', e.altKey && !mac]]) {
+    const held = down.has(name + 'Left') || down.has(name + 'Right');
+    if (on && !held) press(name + 'Left');
+    else if (!on && held) { release(name + 'Left'); release(name + 'Right'); }
+  }
+}
+const text = (s) => { if (s) send({ t: 'x', s }); };
+
+keys.addEventListener('keydown', (e) => {
+  flushClipboard();
+  unmute();
+  if (e.isComposing || e.keyCode === 229) return; // 입력기가 처리 중
+  if (/^(HangulMode|HanjaMode|KanaMode|Lang\d|Convert|NonConvert|CapsLock|NumLock|AltGraph|Process|Dead)/.test(e.key) || e.code === 'Lang1' || e.code === 'Lang2') return;
+  syncMods(e);
+  const cmd = e.ctrlKey || (mac && e.metaKey);
+  if (cmd && e.code === 'KeyV') return; // 아래 paste 이벤트에서 처리
+  if (e.key.length > 1) {
+    if (NAMED.test(e.code)) { e.preventDefault(); press(e.code); }
+    return;
+  }
+  e.preventDefault();
+  if (cmd || e.metaKey || (e.altKey && !mac)) return press(e.code);
+  if (US[e.code] && US[e.code][e.shiftKey ? 1 : 0] === e.key) press(e.code);
+  else text(e.key); // 다른 자판 배열, CapsLock, 숫자 키패드
+});
+keys.addEventListener('keyup', (e) => {
+  const c = mapCode(e.code);
+  // Mac은 Cmd를 누른 동안 다른 키의 keyup을 보내지 않는다.
+  if (mac && e.code.startsWith('Meta')) { down.clear(); send({ t: 'up' }); return; }
+  release(c);
+});
+function releaseAll() { if (down.size) { down.clear(); send({ t: 'up' }); } }
+window.addEventListener('blur', releaseAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+keys.addEventListener('blur', () => setTimeout(() => {
+  if (active && document.hasFocus() && !$('bar').contains(document.activeElement)) keys.focus({ preventScroll: true });
+}, 0));
+
+// 한글은 내 컴퓨터의 입력기로 조합하고, 완성된 글자만 원격으로 보낸다.
+keys.addEventListener('compositionstart', () => { keys.classList.add('composing'); keys.style.width = '40px'; });
+keys.addEventListener('compositionupdate', (e) => { keys.style.width = 20 + e.data.length * 18 + 'px'; });
+keys.addEventListener('compositionend', (e) => {
+  keys.classList.remove('composing');
+  keys.style.width = '1px';
+  text(e.data);
+  keys.value = '';
+});
+keys.addEventListener('input', (e) => {
+  if (e.isComposing) return;
+  if (e.inputType === 'insertText') text(e.data);
+  else if (e.inputType === 'insertLineBreak') text('\n');
+  keys.value = '';
+});
+
+/* ---------- 클립보드 ---------- */
+let pendingClip = null;
+keys.addEventListener('paste', (e) => {
+  e.preventDefault();
+  send({ t: 'paste', s: e.clipboardData.getData('text/plain') });
+});
+function setClipboard(s) {
+  pendingClip = s;
+  if (navigator.clipboard && document.hasFocus()) navigator.clipboard.writeText(s).then(() => { if (pendingClip === s) pendingClip = null; }, () => {});
+}
+// HTTP 접속에서는 클릭이나 키 입력 순간에만 복사할 수 있어 그때까지 미룬다.
+function flushClipboard() {
+  if (pendingClip === null) return;
+  const s = pendingClip;
+  pendingClip = null;
+  const a = document.createElement('textarea');
+  a.value = s;
+  a.style.cssText = 'position:fixed;opacity:0';
+  document.body.append(a);
+  a.select();
+  document.execCommand('copy');
+  a.remove();
+  keys.focus({ preventScroll: true });
+}
+
+/* ---------- 도구 막대와 연결 정보 ---------- */
+$('b-full').onclick = async () => {
+  if (document.fullscreenElement) { await document.exitFullscreen(); }
+  else {
+    await document.documentElement.requestFullscreen().catch(() => {});
+    // Ctrl+T, Ctrl+W 같은 키도 원격으로 보낸다 (Chrome/Edge, HTTPS에서만 가능).
+    if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {});
+  }
+  keys.focus();
+};
+$('b-stats').onclick = () => { $('stats').hidden = !$('stats').hidden; keys.focus(); };
+
+let recvKbps = 0, lastRecv = null;
+setInterval(async () => {
+  const p = pc;
+  if (!p || p.connectionState !== 'connected') { lastRecv = null; return; }
+  (await p.getStats()).forEach((r) => {
+    if (r.type !== 'inbound-rtp' || r.kind !== 'video') return;
+    if (lastRecv && r.timestamp > lastRecv.timestamp) recvKbps = Math.max(0, Math.round((r.bytesReceived - lastRecv.bytesReceived) * 8 / (r.timestamp - lastRecv.timestamp)));
+    lastRecv = r;
+  });
+}, 250);
+
+let server = {}, last = null;
+setInterval(async () => {
+  if (!pc || pc.connectionState !== 'connected') { last = null; return; }
+  let v, a, rtt = 0, proto = '';
+  const all = await pc.getStats();
+  all.forEach((r) => {
+    if (r.type === 'inbound-rtp') { if (r.kind === 'video') v = r; else a = r; }
+    if (r.type === 'transport' && r.selectedCandidatePairId) {
+      const cp = all.get(r.selectedCandidatePairId);
+      if (cp) { rtt = (cp.currentRoundTripTime || 0) * 1000; proto = (all.get(cp.remoteCandidateId) || {}).protocol || ''; }
+    }
+  });
+  if (!v) return;
+  send({ t: 'stat' });
+  if (last) {
+    const dt = (v.timestamp - last.timestamp) / 1000;
+    const n = v.jitterBufferEmittedCount - last.jitterBufferEmittedCount;
+    window.rbStats = {
+      fps: Math.round((v.framesDecoded - last.framesDecoded) / dt), width: v.frameWidth, height: v.frameHeight,
+      mbps: +((v.bytesReceived - last.bytesReceived) * 8 / dt / 1e6).toFixed(1), rtt: Math.round(rtt), proto,
+      buffer: n ? Math.round((v.jitterBufferDelay - last.jitterBufferDelay) / n * 1000) : 0,
+      dropped: v.framesDropped, lost: v.packetsLost, freezes: v.freezeCount, audioLost: a ? a.concealedSamples : 0,
+      target: server.kbps, enc: server.enc,
+    };
+    const s = window.rbStats;
+    $('stats').textContent = `${s.width}×${s.height}  ${s.fps} fps\n${s.mbps} Mbps (max ${((s.target || 0) / 1000).toFixed(1)})  ${s.enc || ''}\nRTT ${s.rtt} ms  buffer ${s.buffer} ms  ${s.proto}\nlost ${s.lost}  dropped ${s.dropped}  freezes ${s.freezes}`;
+  }
+  last = v;
+}, 1000);
+
+boot();

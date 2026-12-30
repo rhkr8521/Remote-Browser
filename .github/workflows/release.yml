@@ -1,0 +1,126 @@
+# main에 올리면 이미지를 빌드·시험해 :edge 로 올린다.
+# v1.2.3 태그를 올리면 정식 버전 이미지와 apt 저장소까지 배포한다.
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build --pull -t "$IMAGE:${TAG#v}-${{ matrix.arch }}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
+      - name: Test
+        run: |
+          docker run -d --name t --shm-size 1g --security-opt seccomp=unconfined -e PASSWORD=ci-test-only -p 8080:8080 "$IMAGE:${TAG#v}-${{ matrix.arch }}"
+          for i in $(seq 180); do curl -fs localhost:8080/healthz && break; sleep 1; done
+          sleep 15
+          docker logs t
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/ws)" = 401
+          curl -fs -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login
+          docker top t | grep -q 'type=renderer'
+          ! docker top t | grep -q 'no-sandbox'
+          ! docker logs t 2>&1 | grep -q 'Chrome 종료됨'
+      - name: Push
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:${TAG#v}-${{ matrix.arch }}"
+
+  manifest:
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Combine x64 and arm64 into one tag
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          v=${TAG#v}
+          tags=(-t "$IMAGE:$v")
+          [ "$v" = edge ] || tags+=(-t "$IMAGE:latest")
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$v-amd64" "$IMAGE:$v-arm64"
+
+  apt:
+    if: github.ref_type == 'tag'
+    needs: manifest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build package and signed repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::error::APT_SIGNING_KEY 비밀 값이 없습니다. packaging/setup-signing-key.sh 를 먼저 실행하세요."
+            exit 1
+          fi
+          export GNUPGHOME=$RUNNER_TEMP/gnupg
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
+          key=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          packaging/build-deb.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" debs
+          packaging/build-repo.sh debs site "$key"
+          rm -rf "$GNUPGHOME"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" debs/*.deb --generate-notes
+
+  verify:
+    needs: apt
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    permissions: {}
+    steps:
+      - name: Install with apt like a user would
+        run: |
+          url=https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}
+          curl -fsSL "$url/key.gpg" | sudo tee /usr/share/keyrings/remote-browser.gpg >/dev/null
+          echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] $url stable main" | sudo tee /etc/apt/sources.list.d/remote-browser.list
+          for i in $(seq 20); do
+            sudo apt-get update -qq
+            apt-cache policy remote-browser | grep -q "Candidate: ${GITHUB_REF_NAME#v}" && break
+            sleep 15
+          done
+          sudo apt-get install -y remote-browser
+          printf '8080\nci-test-only\nci-test-only\n' | sudo remote-browser setup
+          curl -fs -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login

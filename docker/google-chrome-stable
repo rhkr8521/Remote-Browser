@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$DATA_DIR/chrome/google-chrome" "$@"

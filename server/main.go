@@ -1,0 +1,382 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+//go:embed web
+var webFiles embed.FS
+
+type Server struct {
+	cfg     *Config
+	auth    *Auth
+	stream  *Streamer
+	desktop *Desktop
+	input   *Input
+
+	mu      sync.Mutex
+	clients map[*Client]struct{}
+	cursor  *cursorMsg
+	resize  sync.Mutex
+}
+
+type Client struct {
+	srv   *Server
+	ws    *websocket.Conn
+	token string
+	send  chan any
+	done  chan struct{}
+	once  sync.Once
+	peer  *Peer
+	keys  map[byte]bool
+	btns  map[byte]bool
+}
+
+type message struct {
+	T    string  `json:"t"`
+	SDP  string  `json:"sdp"`
+	Host string  `json:"host"`
+	W    int     `json:"w"`
+	H    int     `json:"h"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	B    int     `json:"b"`
+	D    bool    `json:"d"`
+	C    string  `json:"c"`
+	S    string  `json:"s"`
+}
+
+func main() {
+	log.SetFlags(log.Ltime)
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		c := http.Client{Timeout: 3 * time.Second}
+		r, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", envInt("PORT", 8080, 1, 65535)))
+		if err != nil || r.StatusCode != 200 {
+			os.Exit(1)
+		}
+		return
+	}
+	gstInit()
+	if len(os.Args) > 1 && os.Args[1] == "bench" {
+		p := chooseEncoder(env("ENCODER", "auto"), envInt("FPS", 60, 5, 120))
+		fmt.Printf("선택: %s, %d fps, 최대 %d 픽셀\n", p.Enc.Name, p.FPS, p.MaxPixels)
+		return
+	}
+	cfg := loadConfig()
+	tlsCfg, err := loadTLS(cfg)
+	if err != nil {
+		log.Fatalf("TLS 인증서 오류: %v", err)
+	}
+	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", cfg.Port))
+	if err != nil {
+		log.Fatal(err)
+	}
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: cfg.Port})
+	if err != nil {
+		log.Fatal(err)
+	}
+	udp.SetWriteBuffer(4 << 20)
+	udp.SetReadBuffer(1 << 20)
+
+	profile := chooseEncoder(cfg.Encoder, cfg.FPS)
+	log.Printf("영상: %s, %d fps", profile.Enc.Name, profile.FPS)
+	desktop, err := startDesktop(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	input, err := newInput()
+	if err != nil {
+		log.Fatalf("입력 장치 오류: %v", err)
+	}
+	web, media := splitListener(ln, tlsCfg)
+	stream, err := newStreamer(cfg, profile, udp, media)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, input: input, clients: map[*Client]struct{}{}}
+	s.auth.onLogout = s.kick
+	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }); err != nil {
+		log.Fatalf("X 이벤트 오류: %v", err)
+	}
+	stream.start()
+	desktop.startChrome()
+
+	httpSrv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(quiet{}, "", 0)}
+	go func() { log.Fatal(httpSrv.Serve(web)) }()
+	if !cfg.Auth {
+		log.Print("경고: 로그인이 꺼져 있습니다. 주소를 아는 누구나 이 브라우저를 쓸 수 있습니다.")
+	}
+	log.Printf("준비 완료: http://<서버 주소>:%d (https도 같은 포트)", cfg.Port)
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	<-sig
+	log.Print("종료 중...")
+	desktop.stop()
+}
+
+// 자체 서명 인증서 때문에 생기는 TLS 핸드셰이크 로그는 버린다.
+type quiet struct{}
+
+func (quiet) Write(b []byte) (int, error) { return len(b), nil }
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(webFiles, "web")
+	mux.Handle("GET /", http.FileServerFS(static))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /api/status", s.auth.status)
+	mux.HandleFunc("POST /api/login", s.auth.login)
+	mux.HandleFunc("POST /api/logout", s.auth.logout)
+	mux.HandleFunc("GET /ws", s.serveWS)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.ForceHTTPS && !isHTTPS(r, s.cfg) && r.URL.Path != "/healthz" {
+			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-cache")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// gorilla의 기본 CheckOrigin은 다른 사이트에서 온 연결을 거부한다.
+var upgrader = websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 4096}
+
+func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
+	if !s.auth.ok(r) {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	ws, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(2 << 20)
+	c := &Client{srv: s, ws: ws, token: s.auth.token(r), send: make(chan any, 64), done: make(chan struct{}),
+		keys: map[byte]bool{}, btns: map[byte]bool{}}
+	s.mu.Lock()
+	s.clients[c] = struct{}{}
+	if s.cursor != nil {
+		c.send <- *s.cursor
+	}
+	s.mu.Unlock()
+	go c.writeLoop()
+	c.readLoop()
+}
+
+func (c *Client) push(v any) {
+	select {
+	case c.send <- v:
+	case <-c.done:
+	default: // 밀린 연결 때문에 다른 사용자가 멈추지 않게 버린다
+	}
+}
+
+func (c *Client) close() { c.once.Do(func() { close(c.done); c.ws.Close() }) }
+
+func (c *Client) writeLoop() {
+	ping := time.NewTicker(15 * time.Second)
+	defer ping.Stop()
+	defer c.close()
+	for {
+		var err error
+		select {
+		case v := <-c.send:
+			c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			err = c.ws.WriteJSON(v)
+		case <-ping.C:
+			c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			err = c.ws.WriteMessage(websocket.PingMessage, nil)
+		case <-c.done:
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (c *Client) readLoop() {
+	defer c.cleanup()
+	alive := func(string) error { return c.ws.SetReadDeadline(time.Now().Add(40 * time.Second)) }
+	c.ws.SetPongHandler(alive)
+	for {
+		alive("")
+		_, b, err := c.ws.ReadMessage()
+		if err != nil {
+			return
+		}
+		var m message
+		if json.Unmarshal(b, &m) == nil {
+			c.handle(&m)
+		}
+	}
+}
+
+// 연결이 끊긴 순간 누르고 있던 키와 버튼이 눌린 채로 남지 않게 한다.
+func (c *Client) releaseAll() {
+	for k := range c.keys {
+		c.srv.input.key(k, false)
+	}
+	for b := range c.btns {
+		c.srv.input.button(b, false)
+	}
+	clear(c.keys)
+	clear(c.btns)
+}
+
+func (c *Client) cleanup() {
+	c.close()
+	c.releaseAll()
+	if c.peer != nil {
+		c.peer.close()
+	}
+	c.srv.mu.Lock()
+	delete(c.srv.clients, c)
+	c.srv.mu.Unlock()
+}
+
+func (c *Client) handle(m *message) {
+	s := c.srv
+	switch m.T {
+	case "offer":
+		if c.peer != nil {
+			c.peer.close()
+			c.peer = nil
+		}
+		s.setSize(m.W, m.H)
+		p, sdp, err := s.stream.connect(m.SDP, s.hostIPs(m.Host), func() {})
+		if err != nil {
+			log.Printf("연결 협상 실패: %v", err)
+			c.push(map[string]any{"t": "error"})
+			return
+		}
+		c.peer = p
+		c.push(map[string]any{"t": "answer", "sdp": sdp})
+	case "size":
+		s.setSize(m.W, m.H)
+	case "m":
+		s.input.move(int(m.X), int(m.Y))
+	case "b":
+		b, ok := map[int]byte{0: 1, 1: 2, 2: 3, 3: 8, 4: 9}[m.B]
+		if !ok || (!m.D && !c.btns[b]) {
+			return
+		}
+		s.input.move(int(m.X), int(m.Y))
+		s.input.button(b, m.D)
+		if m.D {
+			c.btns[b] = true
+		} else {
+			delete(c.btns, b)
+		}
+	case "w":
+		s.input.wheel(int(m.X), int(m.Y))
+	case "k":
+		k, ok := keycodes[m.C]
+		if !ok || (!m.D && !c.keys[k]) {
+			return
+		}
+		s.input.key(k, m.D)
+		if m.D {
+			c.keys[k] = true
+		} else {
+			delete(c.keys, k)
+		}
+	case "x":
+		s.input.text(m.S)
+	case "paste":
+		s.input.paste(m.S)
+	case "up":
+		c.releaseAll()
+	case "stat":
+		if c.peer != nil {
+			c.push(map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": s.stream.profile.Enc.Name})
+		}
+	}
+}
+
+func (s *Server) setSize(w, h int) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	s.resize.Lock()
+	defer s.resize.Unlock()
+	w, h = fitSize(w, h, s.stream.profile.MaxPixels)
+	if w == s.desktop.w && h == s.desktop.h {
+		return
+	}
+	s.stream.pauseCapture(func() { s.desktop.resize(w, h) })
+	s.stream.needKey.Store(true)
+}
+
+// hostIPs는 사용자가 주소창에 친 이름을 IP로 바꾼다.
+func (s *Server) hostIPs(host string) []string {
+	if len(s.cfg.PublicIPs) > 0 {
+		return s.cfg.PublicIPs
+	}
+	host = strings.Trim(host, "[]")
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.To4() != nil {
+			return []string{ip.String()}
+		}
+		return nil
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return []string{"127.0.0.1"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ips, _ := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	var out []string
+	for _, ip := range ips {
+		if len(out) < 4 {
+			out = append(out, ip.String())
+		}
+	}
+	return out
+}
+
+func (s *Server) broadcast(v any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		c.push(v)
+	}
+}
+
+func (s *Server) onCursor(m cursorMsg) {
+	s.mu.Lock()
+	s.cursor = &m
+	s.mu.Unlock()
+	s.broadcast(m)
+}
+
+// kick은 로그아웃한 세션의 화면 연결을 바로 끊는다.
+func (s *Server) kick(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		if c.token == token {
+			c.close()
+		}
+	}
+}
