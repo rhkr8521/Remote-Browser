@@ -39,6 +39,7 @@ func (d *Desktop) keepFunc(name string, command func() []string) {
 			args := command()
 			cmd := exec.Command(args[0], args[1:]...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			cmd.Env = mesaEnv()
 			if os.Getenv("DEBUG") != "" {
 				cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 			}
@@ -69,6 +70,12 @@ func (d *Desktop) keepFunc(name string, command func() []string) {
 			}
 		}
 	}()
+}
+
+// mesaEnv는 Chrome과 가상 화면이 Intel/AMD용 드라이버(Mesa)만 쓰게 한다. NVIDIA를
+// 연결하면 NVIDIA용 EGL이 컨테이너에 함께 들어와 먼저 선택되는데, 가상 화면에는 쓸 수 없다.
+func mesaEnv() []string {
+	return append(os.Environ(), "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json", "__GLX_VENDOR_LIBRARY_NAME=mesa")
 }
 
 const screenProc = "가상 화면"
@@ -111,6 +118,7 @@ func screenReady(tries int) bool {
 // works는 가상 화면이 뜨는지 미리 한 번 실행해 본다.
 func works(screen []string) bool {
 	cmd := exec.Command(screen[0], screen[1:]...)
+	cmd.Env = mesaEnv()
 	if cmd.Start() != nil {
 		return false
 	}
@@ -189,7 +197,7 @@ func (d *Desktop) startChrome() {
 			// 가상 화면에는 실제 수직동기가 없어 기다리면 오히려 프레임을 놓친다.
 			all = append(all, "--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl-egl", "--disable-gpu-vsync", "--render-node-override="+d.node,
 				// GPU가 푼 영상은 이 가상 화면에 그릴 수 없어 재생이 오류로 멈춘다.
-				"--disable-accelerated-video-decode")
+				"--disable-accelerated-video-decode", "--disable-gpu-memory-buffer-video-frames")
 		}
 		d.mu.Unlock()
 		return append(append(all, d.cfg.ChromeFlags...), d.cfg.StartURL)
@@ -216,7 +224,8 @@ func (d *Desktop) checkGPU() {
 		}
 		if ok >= 5 {
 			log.Printf("Chrome 그리기: GPU (%s)", d.node)
-			return
+			d.watchGPU()
+			break
 		}
 	}
 	log.Print("Chrome이 GPU로 그리지 못해 CPU 방식으로 다시 시작합니다")
@@ -227,6 +236,41 @@ func (d *Desktop) checkGPU() {
 	if c != nil && c.Process != nil {
 		c.Process.Signal(syscall.SIGTERM)
 	}
+}
+
+// watchGPU는 Chrome의 GPU 프로세스가 되풀이해서 죽으면 돌아온다. 죽을 때마다 재생 중인
+// 영상이 오류로 멈추므로, 그대로 두는 것보다 CPU로 그리는 편이 낫다.
+func (d *Desktop) watchGPU() {
+	var crashes []time.Time
+	chrome, last := d.pid("Chrome"), drawProcess()
+	for {
+		time.Sleep(time.Second)
+		pid, p := d.pid("Chrome"), drawProcess()
+		if pid != chrome { // Chrome 전체가 다시 시작된 것은 GPU 문제가 아니다
+			chrome, last = pid, p
+			continue
+		}
+		if p == "" || p == last {
+			continue
+		}
+		if last != "" {
+			log.Print("Chrome의 GPU 프로세스가 비정상 종료되어 다시 시작됐습니다")
+			crashes = append(crashes, time.Now())
+			if n := len(crashes); n >= 2 && time.Since(crashes[n-2]) < 10*time.Minute {
+				return
+			}
+		}
+		last = p
+	}
+}
+
+func (d *Desktop) pid(name string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if c := d.procs[name]; c != nil && c.Process != nil {
+		return c.Process.Pid
+	}
+	return 0
 }
 
 // drawInfo는 Chrome이 그리는 GPU의 제조사와, GPU를 쓰지 않는 이유를 돌려준다.
