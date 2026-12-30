@@ -35,11 +35,13 @@ type Server struct {
 	drawn   drawCounter
 	health  Monitor
 
-	resize       sync.Mutex // 아래 값과 화면 크기를 지킨다
-	limit        *limiter
-	wantW, wantH int // 사용자의 창 크기
-	outW, outH   int // 보내는 영상 크기
-	outFast      bool
+	resize             sync.Mutex // 아래 값과 화면 크기를 지킨다
+	limit              *limiter
+	limiters           [2]*limiter // 창 모드, 전체 화면
+	fullscreen, shrunk bool        // 전체 화면인지, 그래서 Chrome도 줄였는지
+	wantW, wantH       int         // 사용자의 창 크기
+	outW, outH         int         // 보내는 영상 크기
+	outFast            bool
 }
 
 type Client struct {
@@ -115,9 +117,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, input: input, clients: map[*Client]struct{}{}, limit: newLimiter(profile)}
+	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, input: input, clients: map[*Client]struct{}{}}
+	s.resetLimits()
 	s.auth.onLogout = s.kick
-	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }, func(t time.Time) { screenChanged(); s.drawn.tick(t) }); err != nil {
+	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }, func(t time.Time) { screenChanged(); s.drawn.tick(t) }, s.onFullscreen); err != nil {
 		log.Fatalf("X 이벤트 오류: %v", err)
 	}
 	stream.start()
@@ -273,7 +276,7 @@ func (c *Client) handle(m *message) {
 		}
 		if s.stream.idle() { // 혼자 새로 접속했으면 예전에 낮춘 화질을 잊고 다시 판단한다
 			s.resize.Lock()
-			s.limit = newLimiter(s.stream.profile)
+			s.resetLimits()
 			s.resize.Unlock()
 		}
 		s.setSize(m.W, m.H)
@@ -344,13 +347,19 @@ func (s *Server) setSize(w, h int) {
 func (s *Server) applySize() {
 	d := s.desktop
 	w, h := fitSize(s.wantW, s.wantH, maxW*maxH)
+	if s.shrunk {
+		w, h = fitSize(w, h, s.limit.pixels)
+	}
 	ow, oh := fitSize(w, h, s.limit.pixels)
 	hz := s.limit.fps
 	if w == d.w && h == d.h && hz == d.hz && ow == s.outW && oh == s.outH && s.limit.fast == s.outFast {
 		return
 	}
 	s.stream.pauseCapture(func() {
-		d.resize(w, h, hz)
+		moved := w != d.w || h != d.h
+		if d.resize(w, h, hz) && moved {
+			time.Sleep(150 * time.Millisecond) // Chrome이 새 크기로 그리기 전의 빈 화면을 보내지 않는다
+		}
 		s.outW, s.outH = fitSize(d.w, d.h, s.limit.pixels)
 		s.outFast = s.limit.fast
 		s.stream.setOutput(s.outW, s.outH, d.hz, s.outFast)
@@ -363,7 +372,7 @@ func (s *Server) applySize() {
 func (s *Server) stat() map[string]any {
 	h, enc := s.health.get(), s.stream.enc.Load()
 	s.resize.Lock()
-	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.outW < s.desktop.w
+	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.outW < min(maxW, s.wantW)&^1
 	s.resize.Unlock()
 	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware, "gpuNote": s.stream.profile.GPUNote,
 		"captured": h.Captured, "drawn": h.Drawn, "hz": hz, "cpu": h.CPU, "chromeGPU": h.ChromeGPU, "limited": limited}

@@ -127,11 +127,11 @@ func TestModelineRefreshRate(t *testing.T) {
 }
 
 func TestLimiter(t *testing.T) {
-	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080})
-	drawn := 60
+	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080}, false)
+	drawn, stuck := 60, false
 	run := func(sec, captured, cpu int) (n int) {
 		for range sec {
-			if l.step(min(l.pixels, 1920*1080), captured, drawn, cpu) {
+			if l.step(min(l.pixels, 1920*1080), captured, drawn, cpu, stuck) {
 				n++
 			}
 		}
@@ -154,13 +154,64 @@ func TestLimiter(t *testing.T) {
 	if l.pixels != 1920*1080 || l.fps != 60 {
 		t.Fatalf("여유가 생기면 원래대로 돌아와야 한다: %+v", l.limits)
 	}
-	l = newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080, Fast: &Encoder{}})
+	l = newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080, Fast: &Encoder{}}, false)
 	if run(4, 40, 99) != 1 || !l.fast || l.pixels != 1920*1080 {
 		t.Fatalf("해상도보다 인코더 설정을 먼저 바꿔야 한다: %+v", l.limits)
 	}
 	drawn = 35
-	if run(4, 40, 99) != 1 || l.fps != 30 || l.pixels != 1920*1080 {
-		t.Fatalf("Chrome이 느리면 해상도를 지키고 30fps로 바꿔야 한다: %+v", l.limits)
+	if run(4, 40, 99) != 1 || l.fps != 35 || l.pixels != 1920*1080 {
+		t.Fatalf("Chrome이 느리면 해상도를 지키고 낼 수 있는 프레임으로 바꿔야 한다: %+v", l.limits)
+	}
+}
+
+func TestLimiterMatchesReachableFPS(t *testing.T) {
+	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 3840 * 2160}, false)
+	for range 4 {
+		l.step(l.pixels, 44, 42, 80, false)
+	}
+	if l.fps != 40 || l.pixels != 3840*2160 {
+		t.Fatalf("창 모드에서 Chrome이 느리면 낼 수 있는 프레임에 맞춰야 한다: %+v", l.limits)
+	}
+	l = newLimiter(VideoProfile{FPS: 60, MaxPixels: 2560 * 1440}, true)
+	for range 4 {
+		l.step(l.pixels, 58, 45, 60, true)
+	}
+	if l.fps != 60 || l.pixels >= 2560*1440 {
+		t.Fatalf("전체 화면에서는 그리는 크기를 먼저 줄여야 한다: %+v", l.limits)
+	}
+}
+
+func TestLimiterRecovers(t *testing.T) {
+	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1280 * 720}, false)
+	run := func(sec, can int) (n int) { // can은 서버가 낼 수 있는 프레임이다
+		for range sec {
+			f := min(can, l.fps)
+			if l.step(l.pixels, f, f, 60, false) {
+				n++
+			}
+		}
+		return n
+	}
+	run(4, 45)
+	if l.fps != 45 {
+		t.Fatalf("낼 수 있는 45fps로 맞춰야 한다: %+v", l.limits)
+	}
+	if run(12, 60); l.fps != 60 {
+		t.Fatalf("여유가 생기면 10초쯤 뒤 60fps로 돌아와야 한다: %+v", l.limits)
+	}
+	run(20, 60)
+	if n := run(600, 45); n > 16 {
+		t.Fatalf("계속 버거우면 오르내리기를 반복하지 않아야 한다: %d번", n)
+	}
+	run(121, 60)
+	if l.fps != 60 {
+		t.Fatalf("오래 버거웠어도 2분 안에 돌아와야 한다: %+v", l.limits)
+	}
+}
+
+func TestThreadTicks(t *testing.T) {
+	if n := threadTicks("12 (Viz (x) y) R 1 2 3 4 5 6 7 8 9 10 70 15 0 0 20\n"); n != 85 {
+		t.Fatalf("ticks=%d", n)
 	}
 }
 

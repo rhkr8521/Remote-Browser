@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os/exec"
+	"slices"
 	"sync"
 	"time"
 
@@ -258,7 +259,7 @@ func readClipboard() string {
 }
 
 // watchX는 커서 모양, 클립보드, 화면 내용이 바뀔 때마다 알려 준다.
-func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time.Time)) error {
+func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time.Time), onFullscreen func(bool)) error {
 	x, err := xgb.NewConn()
 	if err != nil {
 		return err
@@ -289,6 +290,7 @@ func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time
 	if err := damage.CreateChecked(x, dmg, xproto.Drawable(root), damage.ReportLevelNonEmpty).Check(); err != nil {
 		return err
 	}
+	go watchFullscreen(x, root, onFullscreen)
 	go func() {
 		for {
 			ev, err := x.WaitForEvent()
@@ -313,6 +315,39 @@ func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time
 		}
 	}()
 	return nil
+}
+
+// watchFullscreen은 맨 앞 창이 전체 화면인지 지켜본다.
+func watchFullscreen(x *xgb.Conn, root xproto.Window, on func(bool)) {
+	atom := func(name string) xproto.Atom {
+		r, err := xproto.InternAtom(x, false, uint16(len(name)), name).Reply()
+		if err != nil {
+			return 0
+		}
+		return r.Atom
+	}
+	active, state, full := atom("_NET_ACTIVE_WINDOW"), atom("_NET_WM_STATE"), atom("_NET_WM_STATE_FULLSCREEN")
+	list := func(w xproto.Window, prop xproto.Atom) (out []uint32) {
+		r, err := xproto.GetProperty(x, false, w, prop, xproto.GetPropertyTypeAny, 0, 32).Reply()
+		if err != nil || r.Format != 32 {
+			return nil
+		}
+		for v := r.Value; len(v) >= 4; v = v[4:] {
+			out = append(out, xgb.Get32(v))
+		}
+		return out
+	}
+	was := false
+	for range time.Tick(200 * time.Millisecond) {
+		w := list(root, active)
+		if len(w) == 0 || w[0] == 0 {
+			continue
+		}
+		if now := slices.Contains(list(xproto.Window(w[0]), state), uint32(full)); now != was {
+			was = now
+			on(now)
+		}
+	}
 }
 
 type cursorMsg struct {
