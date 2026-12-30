@@ -6,6 +6,9 @@ CONF=/etc/remote-browser/config.env
 NAME=remote-browser
 SERVICE=remote-browser.service
 DEFAULT_IMAGE=@IMAGE@
+LOG_DIR=/var/log/remote-browser
+LAN_IF=rb0            # 내부망을 차단할 때만 쓰는 전용 네트워크 장치
+LAN_CHAIN=REMOTE-BROWSER
 
 usage() {
   cat <<'EOF'
@@ -16,11 +19,15 @@ usage() {
   stop       중지
   restart    다시 시작 (설정을 바꾼 뒤, 또는 Chrome 업데이트)
   status     상태와 접속 주소 보기
-  logs       로그 보기 (끝내기: Ctrl+C)
+  logs       로그를 실시간으로 보기 (끝내기: Ctrl+C)
+  logs login 로그인 성공/실패, 차단, 접속 기록 보기 (logs all: 전체 기록)
+  blocked    로그인을 5번 틀려 차단된 주소 보기
+  unblock    차단 해제 (예: unblock 192.168.0.10, 모두: unblock all)
   password   비밀번호 바꾸기
   gpu on|off Chrome 화면을 GPU로 그리기 켜기/끄기 (Intel/AMD, 큰 창에 효과적)
   nvidia     NVIDIA 그래픽카드를 쓰는 데 필요한 도구 설치
   workspace  Claude가 다룰 서버 폴더 연결 (예: workspace /home/me/projects, 끊기: off)
+  lan on|off 원격 Chrome과 Claude의 내부망 접근 허용/차단 (인터넷과 원격 접속은 그대로)
   config     설정 파일 편집
   reset      방문 기록, 로그인 상태, Claude와 기본 작업 폴더까지 모두 삭제
 EOF
@@ -287,6 +294,71 @@ cmd_workspace() {
   fi
 }
 
+# Docker가 컨테이너에 넘기는 서버의 DNS 주소
+dns_servers() {
+  local f=/etc/resolv.conf
+  if grep -q '^nameserver 127\.0\.0\.53' "$f" 2>/dev/null && [ -f /run/systemd/resolve/resolv.conf ]; then f=/run/systemd/resolve/resolv.conf; fi
+  sed -nE 's/^nameserver[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$f" 2>/dev/null || true
+}
+
+# 서버가 직접 연결된 네트워크. 사설 주소가 아닌 내부망도 막기 위해 쓴다.
+local_nets() { ip -4 route show scope link 2>/dev/null | awk '$1 ~ /^[0-9.]+(\/[0-9]+)?$/ { split($1, a, "/"); if (a[2] == "" || a[2] >= 8) print $1 }'; }
+
+lan_clear() {
+  local t
+  for t in iptables ip6tables; do
+    command -v "$t" >/dev/null || continue
+    while "$t" -w -t mangle -D PREROUTING -i "$LAN_IF" -j "$LAN_CHAIN" 2>/dev/null; do :; done
+    "$t" -w -t mangle -F "$LAN_CHAIN" 2>/dev/null || true
+    "$t" -w -t mangle -X "$LAN_CHAIN" 2>/dev/null || true
+  done
+}
+
+# 컨테이너가 먼저 거는 접속 중 내부망, 이 서버, 다른 컨테이너로 가는 것을 버린다.
+# mangle 표에서 막으므로 Docker나 ufw가 규칙을 다시 만들어도 순서가 밀리지 않는다.
+lan_block() {
+  local m=(iptables -w -t mangle) d
+  command -v iptables >/dev/null || { echo "iptables가 없습니다. 설치하세요: sudo apt install iptables"; return 1; }
+  if [ "$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$NAME" 2>/dev/null)" != "$LAN_IF" ]; then
+    docker network rm "$NAME" >/dev/null 2>&1 || true
+    docker network create --ipv6=false -o "com.docker.network.bridge.name=$LAN_IF" "$NAME" >/dev/null || return 1
+  fi
+  lan_clear
+  "${m[@]}" -N "$LAN_CHAIN" || return 1
+  "${m[@]}" -A "$LAN_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN || return 1
+  for d in $(dns_servers); do
+    "${m[@]}" -A "$LAN_CHAIN" -d "$d" -p udp --dport 53 -j RETURN || return 1
+    "${m[@]}" -A "$LAN_CHAIN" -d "$d" -p tcp --dport 53 -j RETURN || return 1
+  done
+  "${m[@]}" -A "$LAN_CHAIN" -m addrtype ! --dst-type UNICAST -j DROP || return 1
+  for d in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 $(local_nets); do
+    "${m[@]}" -A "$LAN_CHAIN" -d "$d" -j DROP || return 1
+  done
+  "${m[@]}" -I PREROUTING -i "$LAN_IF" -j "$LAN_CHAIN" || return 1
+  # 전용 네트워크는 IPv4만 쓴다. IPv6로 돌아가는 길은 통째로 막는다.
+  if command -v ip6tables >/dev/null && [ -e /proc/net/if_inet6 ]; then
+    m=(ip6tables -w -t mangle)
+    "${m[@]}" -N "$LAN_CHAIN" && "${m[@]}" -A "$LAN_CHAIN" -j DROP && "${m[@]}" -I PREROUTING -i "$LAN_IF" -j "$LAN_CHAIN" || return 1
+  fi
+}
+
+cmd_lan() {
+  need_root lan
+  need_conf
+  case "${1:-}" in
+    on | off) ;;
+    *) echo "내부망 접근: $(get LAN on)"; echo "바꾸려면: sudo remote-browser lan off (차단) 또는 on (허용)"; return ;;
+  esac
+  put LAN "$1"
+  if [ "$1" = off ]; then echo "원격 Chrome과 Claude가 내부망과 이 서버에 접속하지 못하게 합니다. 인터넷과 원격 접속은 그대로 됩니다."
+  else echo "원격 Chrome과 Claude가 내부망에 접속할 수 있습니다."; fi
+  if systemctl is-active --quiet "$SERVICE"; then
+    systemctl restart --no-block "$SERVICE"
+    sleep 1
+    wait_ready
+  fi
+}
+
 cmd_reset() {
   need_root reset
   local a
@@ -304,8 +376,58 @@ cmd_pull() {
   docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img"
 }
 
+# 화면에 나온 내용을 날짜와 함께 서버의 파일에도 남긴다. journald는 오래된 기록을 지울 수 있다.
+save_log() {
+  local line
+  trap '' TERM INT HUP
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+    if [[ $line =~ ^[0-9]{2}:[0-9]{2}:[0-9]{2}\ (.*) ]]; then line=${BASH_REMATCH[1]}; fi
+    printf '%(%F %T)T %s\n' -1 "$line" >> "$LOG_DIR/remote-browser.log" || true
+  done
+}
+
+# 오래된 파일부터 차례로 이어서 보여 준다.
+cmd_logs() {
+  local files
+  if [ -z "${1:-}" ]; then exec journalctl -u "$SERVICE" -o cat -n 100 -f; fi
+  need_root logs
+  mapfile -t files < <(find "$LOG_DIR" -type f -name 'remote-browser.log*' -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-)
+  [ "${#files[@]}" -gt 0 ] || die "아직 기록이 없습니다."
+  case "$1" in
+    all) zcat -f -- "${files[@]}" ;;
+    login) zcat -f -- "${files[@]}" | grep -E '^.{19} (로그인 (성공|실패)|로그아웃|차단 |차단된 주소|접속 (시작|끝))' || echo "아직 로그인 기록이 없습니다." ;;
+    *) die "사용법: sudo remote-browser logs [login|all]" ;;
+  esac | if [ -t 1 ] && command -v less >/dev/null; then less +G; else cat; fi
+  echo "파일 위치: $LOG_DIR" >&2
+}
+
+in_server() {
+  [ -n "$(docker ps -q --filter "name=^$NAME\$" 2>/dev/null)" ] || die "remote-browser가 실행 중이 아닙니다. 시작하세요: sudo remote-browser start"
+  docker exec -u app -e XDG_RUNTIME_DIR=/tmp/runtime-app "$NAME" remote-browser "$@"
+}
+
+cmd_blocked() {
+  need_root blocked
+  local list
+  list=$(in_server blocked)
+  if [ -z "$list" ]; then echo "차단된 주소가 없습니다."; return; fi
+  echo "차단된 시각           주소"
+  echo "$list"
+  echo "풀려면: sudo remote-browser unblock <주소> (모두: all)"
+}
+
+cmd_unblock() {
+  need_root unblock
+  [ -n "${1:-}" ] || die "해제할 주소를 적으세요. 목록 보기: sudo remote-browser blocked"
+  in_server unblock "$1"
+}
+
 cmd_run() {
   need_conf
+  install -d -m 750 -g adm "$LOG_DIR" 2>/dev/null || install -d -m 700 "$LOG_DIR"
+  umask 027
+  exec > >(save_log) 2>&1
   local port args
   port=$(get PORT 8080)
   args=(--rm --name "$NAME" --shm-size 1g --security-opt seccomp=unconfined
@@ -323,6 +445,15 @@ cmd_run() {
     else echo "서버 폴더를 연결하지 않고 시작합니다. $why"; fi
   fi
   docker rm -f "$NAME" >/dev/null 2>&1 || true
+  case "$(get LAN on)" in
+    on) lan_clear; docker network rm "$NAME" >/dev/null 2>&1 || true ;;
+    off)
+      # 막지 못하면 열린 채로 시작하지 않는다.
+      why=$(lan_block 2>&1) || die "내부망을 차단하지 못해 시작하지 않습니다. $why"
+      args+=(--network "$NAME")
+      echo "내부망 차단: 켜짐" ;;
+    *) die "설정의 LAN은 on 또는 off여야 합니다: $(get LAN)" ;;
+  esac
   if [ "$(get GPU auto)" != off ] && nvidia_driver; then
     # 도구가 없거나 드라이버와 맞지 않으면 컨테이너가 아예 시작되지 않으므로 먼저 확인한다.
     if check_nvidia; then
@@ -344,17 +475,21 @@ case "${1:-}" in
     systemctl "$1" --no-block "$SERVICE"; sleep 1; wait_ready ;;
   stop) need_root stop; systemctl stop "$SERVICE"; echo "중지했습니다." ;;
   status)
-    if systemctl is-active --quiet "$SERVICE"; then echo "실행 중"; [ -r "$CONF" ] && show_url || true
+    if systemctl is-active --quiet "$SERVICE"; then echo "실행 중"; if [ -r "$CONF" ]; then show_url; [ "$(get LAN on)" = on ] || echo "내부망 차단: 켜짐"; fi
     else echo "중지됨"; exit 3; fi ;;
-  logs) exec journalctl -u "$SERVICE" -o cat -n 100 -f ;;
+  logs) cmd_logs "${2:-}" ;;
+  blocked) cmd_blocked ;;
+  unblock) cmd_unblock "${2:-}" ;;
   password) cmd_password ;;
   gpu) cmd_gpu "${2:-}" ;;
   workspace) cmd_workspace "${2:-}" ;;
+  lan) cmd_lan "${2:-}" ;;
   config) need_root config; need_conf; "${EDITOR:-nano}" "$CONF"; echo "적용하려면: sudo remote-browser restart" ;;
   nvidia) cmd_nvidia ;;
   reset) cmd_reset ;;
   _pull) cmd_pull ;;
   _run) cmd_run ;;
+  _clean) lan_clear; docker network rm "$NAME" >/dev/null 2>&1 || true ;;
   "" | -h | --help | help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

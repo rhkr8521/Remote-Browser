@@ -1,0 +1,12 @@
+/var/log/remote-browser/*.log {
+	monthly
+	maxsize 50M
+	rotate 12
+	compress
+	delaycompress
+	dateext
+	dateformat -%Y%m%d-%s
+	missingok
+	notifempty
+	nocreate
+}

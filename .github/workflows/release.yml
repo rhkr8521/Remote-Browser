@@ -148,3 +148,18 @@ jobs:
           sudo apt-get install -y remote-browser
           printf '8080\nci-test-only\nci-test-only\n' | sudo remote-browser setup
           curl -fs -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login
+          # 내부망 차단, 로그인 차단과 해제, 기록
+          reach() { sudo docker exec remote-browser curl -s -o /dev/null -m 5 "$1"; }
+          me=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+          reach "http://$me:8080/healthz" || { echo "::error::차단 전에 서버에 접속되지 않음"; exit 1; }
+          sudo remote-browser lan off
+          reach https://www.google.com/generate_204 || { echo "::error::인터넷이 막힘"; exit 1; }
+          if reach "http://$me:8080/healthz"; then echo "::error::내부망이 막히지 않음"; exit 1; fi
+          login() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" localhost:8080/api/login; }
+          for i in 1 2 3 4 5; do login wrong; done
+          test "$(login ci-test-only)" = 403 || { echo "::error::차단되지 않음"; exit 1; }
+          sudo remote-browser blocked
+          sudo remote-browser unblock all
+          test "$(login ci-test-only)" = 200 || { echo "::error::해제되지 않음"; exit 1; }
+          sudo remote-browser logs login | tee log.txt
+          grep -q '차단 해제' log.txt

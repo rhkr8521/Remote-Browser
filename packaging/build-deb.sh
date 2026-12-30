@@ -16,8 +16,10 @@ put() { install -d "$(dirname "$root/$3")"; fill "$here/$1" > "$root/$3"; chmod 
 put files/remote-browser 755 usr/bin/remote-browser
 put files/remote-browser.service 644 usr/lib/systemd/system/remote-browser.service
 put files/config.env 644 usr/share/remote-browser/config.env
+put files/logrotate 644 etc/logrotate.d/remote-browser
 put debian/control 644 DEBIAN/control
 for f in postinst prerm postrm; do put debian/$f 755 DEBIAN/$f; done
+echo /etc/logrotate.d/remote-browser > "$root/DEBIAN/conffiles"
 
 mkdir -p "$out"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$out/remote-browser_${version}_all.deb"

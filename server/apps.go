@@ -204,9 +204,13 @@ func checkLink(s string) (link string, app, ok bool) {
 	return "", false, false
 }
 
-var hostClient = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "unix", appsSocket)
-}}}
+var hostClient = &http.Client{Timeout: 5 * time.Second, Transport: unixTransport(appsSocket)}
+
+func unixTransport(path string) *http.Transport {
+	return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}}
+}
 
 func askHost(method, path, body string) (string, error) {
 	req, _ := http.NewRequest(method, "http://apps"+path, strings.NewReader(body))

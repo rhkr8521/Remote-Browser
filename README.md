@@ -33,8 +33,12 @@ sudo remote-browser setup
 | `sudo remote-browser password` | 비밀번호 바꾸기 |
 | `sudo remote-browser gpu on` | Chrome 화면도 GPU로 그리기 (끄려면 `off`) |
 | `sudo remote-browser workspace <폴더>` | Claude가 다룰 서버 폴더 연결 (끊으려면 `off`) |
+| `sudo remote-browser lan off` | 원격 Chrome과 Claude의 내부망 접근 차단 (허용은 `on`) |
 | `sudo remote-browser config` | 설정 편집 |
-| `sudo remote-browser logs` | 로그 보기 |
+| `sudo remote-browser logs` | 로그를 실시간으로 보기 |
+| `sudo remote-browser logs login` | 로그인 성공과 실패, 차단, 접속 기록 (`logs all`은 전체) |
+| `sudo remote-browser blocked` | 차단된 주소 보기 |
+| `sudo remote-browser unblock <주소>` | 차단 해제 (모두 풀려면 `all`) |
 | `sudo apt upgrade` | remote-browser 업데이트 |
 | `sudo apt purge remote-browser` | 삭제. 브라우저 데이터는 `sudo docker volume rm remote-browser`로 지움 |
 
@@ -97,9 +101,12 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 
 ## 보안
 
-- 로그인하지 않으면 화면과 입력 모두 서버에서 차단됩니다. 5번 틀리면 30초부터 최대 15분까지 잠깁니다.
-- 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. 믿는 사람에게만 비밀번호를 알려 주세요.
-- **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. 하지만 연결한 폴더와 내부망에는 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요. `AUTH=false`면 자동으로 꺼집니다.
+- 로그인하지 않으면 화면과 입력 모두 서버에서 차단됩니다.
+- **로그인을 5번 틀린 주소(IP)는 직접 풀 때까지 차단됩니다.** 비밀번호가 맞아도 들어올 수 없고, 다시 시작해도 유지됩니다. `sudo remote-browser unblock <주소>`로 풉니다(Compose는 `docker compose exec -u app remote-browser remote-browser unblock <주소>`). 맞게 로그인하거나 24시간 동안 틀리지 않으면 횟수는 처음부터 셉니다.
+- 같은 공유기를 쓰는 사람들은 밖에서 보면 주소가 같아 함께 차단됩니다. Caddy나 Nginx 뒤에서 쓴다면 `TRUST_PROXY=true`로 바꿔야 접속한 사람의 주소를 구분합니다. 서버에 IPv6 주소로 접속하면 Docker가 주소를 바꿔 모두 한 주소로 보일 수 있습니다.
+- 모든 로그는 서버의 `/var/log/remote-browser/`에 날짜와 함께 남습니다. 달마다 나누어 12개월분을 보관합니다. 비밀번호와 방문한 사이트는 기록하지 않습니다. Compose로 설치했다면 `docker compose logs`로 봅니다.
+- 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. `sudo remote-browser lan off`로 막을 수 있습니다. 그러면 공유기, NAS, 다른 PC, 이 서버와 다른 컨테이너에 접속할 수 없고 인터넷만 됩니다. DNS 서버에는 이름을 묻는 것만 허용합니다. 공유기 관리 화면이 공인 IP로도 열린다면 공유기에서 따로 막아야 합니다. 이 기능은 apt로 설치했을 때만 쓸 수 있습니다.
+- **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. 하지만 연결한 폴더에는 접근할 수 있고, 내부망도 `lan off`로 막지 않으면 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요. `AUTH=false`면 자동으로 꺼집니다.
 - `seccomp=unconfined`는 Chrome이 자체 샌드박스를 만들기 위해 필요합니다. 대신 서버와 Chrome은 권한이 전혀 없는 일반 사용자로 실행됩니다. 이 옵션이 없으면 Chrome 샌드박스가 꺼지므로 빼지 마세요.
 - Chrome은 이미지에 들어 있지 않습니다. 시작할 때마다 Google 공식 저장소에서 서명을 확인하고 최신 버전을 받습니다. 오래 켜 두었다면 가끔 다시 시작해 주세요.
 

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,6 +95,9 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "blocked" || os.Args[1] == "unblock") {
+		os.Exit(runAdmin(os.Args[1:]))
+	}
 	gstInit()
 	if len(os.Args) > 1 && os.Args[1] == "bench" {
 		p := chooseEncoder(env("ENCODER", "auto"), envInt("FPS", 60, 5, 120))
@@ -130,6 +134,9 @@ func main() {
 	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, clients: map[*Client]struct{}{}}
 	s.resetLimits()
 	s.auth.onLogout = s.kick
+	s.auth.failFile = filepath.Join(cfg.DataDir, "auth", "fails.json")
+	s.auth.loadFails()
+	go s.auth.serveAdmin()
 	s.screen.Store(desktop.screen)
 	if err := s.watch(desktop.screen); err != nil {
 		log.Fatalf("X 이벤트 오류: %v", err)
@@ -215,8 +222,11 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		c.send <- *m
 	}
 	s.mu.Unlock()
+	ip, start := s.auth.clientIP(r), time.Now()
+	log.Printf("접속 시작 (%s)", ip)
 	go c.writeLoop()
 	c.readLoop()
+	log.Printf("접속 끝 (%s, %s)", ip, time.Since(start).Round(time.Second))
 }
 
 func (c *Client) push(v any) {

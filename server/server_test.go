@@ -44,15 +44,57 @@ func TestLoginSession(t *testing.T) {
 	}
 }
 
-func TestLoginLockout(t *testing.T) {
+func TestLoginBlock(t *testing.T) {
+	const right, wrong = `{"password":"secret"}`, `{"password":"x"}`
 	a := testAuth()
-	for i := 0; i < freeTries; i++ {
-		if w := post(a, `{"password":"x"}`, "application/json"); w.Code != 401 {
-			t.Fatal(i, w.Code)
+	a.failFile = t.TempDir() + "/auth/fails.json"
+	try := func(body string, want int) {
+		t.Helper()
+		if w := post(a, body, "application/json"); w.Code != want {
+			t.Fatalf("%s: %d, 기대 %d", body, w.Code, want)
 		}
 	}
-	if w := post(a, `{"password":"secret"}`, "application/json"); w.Code != 429 {
-		t.Fatalf("잠금 중 로그인이 처리됨: %d", w.Code)
+	for range maxFails - 1 {
+		try(wrong, 401)
+	}
+	try(right, 200) // 맞히면 처음부터 다시 센다
+	for range maxFails - 1 {
+		try(wrong, 401)
+	}
+	try(wrong, 403)
+	try(right, 403)
+
+	// 다시 시작해도, 오래 지나도 풀리지 않는다.
+	file := a.failFile
+	a = testAuth()
+	a.failFile = file
+	a.loadFails()
+	for _, f := range a.fails {
+		f.Last = f.Last.Add(-1000 * time.Hour)
+	}
+	a.forget()
+	try(right, 403)
+
+	w := httptest.NewRecorder()
+	a.blockedList(w, nil)
+	if !strings.Contains(w.Body.String(), "192.0.2.1") {
+		t.Errorf("차단 목록에 없음: %q", w.Body)
+	}
+	for ip, want := range map[string]int{"192.0.2.9": 404, "192.0.2.1": 200} {
+		w = httptest.NewRecorder()
+		a.unblock(w, httptest.NewRequest("POST", "/unblock?ip="+ip, nil))
+		if w.Code != want {
+			t.Errorf("%s 해제: %d", ip, w.Code)
+		}
+	}
+	try(right, 200)
+}
+
+func TestIPKey(t *testing.T) {
+	for in, want := range map[string]string{"10.0.0.7": "10.0.0.7", "::ffff:10.0.0.7": "10.0.0.7", "2001:db8:1:2:3::4": "2001:db8:1:2::/64", "x\ny": "unknown"} {
+		if got := ipKey(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
 	}
 }
 

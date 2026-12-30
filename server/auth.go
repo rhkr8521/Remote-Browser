@@ -17,20 +17,14 @@ import (
 const (
 	cookieName = "rb_session"
 	sessionTTL = 7 * 24 * time.Hour
-	freeTries  = 5
 )
-
-type failure struct {
-	count int
-	until time.Time
-	last  time.Time
-}
 
 type Auth struct {
 	cfg      *Config
 	mu       sync.Mutex
 	sessions map[string]time.Time
 	fails    map[string]*failure
+	failFile string // 비어 있으면 저장하지 않는다
 	onLogout func(token string)
 }
 
@@ -44,11 +38,7 @@ func newAuth(cfg *Config) *Auth {
 					delete(a.sessions, k)
 				}
 			}
-			for k, v := range a.fails {
-				if time.Since(v.last) > time.Hour {
-					delete(a.fails, k)
-				}
-			}
+			a.forget()
 			a.mu.Unlock()
 		}
 	}()
@@ -77,8 +67,8 @@ func (a *Auth) clientIP(r *http.Request) string {
 	if a.cfg.TrustProxy {
 		// 앞쪽 값은 사용자가 위조할 수 있으므로 프록시가 붙인 마지막 값을 쓴다.
 		parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-		if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
-			return ip
+		if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
+			return ip.String()
 		}
 	}
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -113,32 +103,34 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := a.clientIP(r)
+	key := ipKey(ip)
 	userOK := a.cfg.Username == "" || equal(in.User, a.cfg.Username)
 	good := equal(in.Password, a.cfg.Password) && userOK
 
 	a.mu.Lock()
-	f := a.fails[ip]
-	if f == nil {
-		f = &failure{}
-	}
-	if wait := time.Until(f.until); wait > 0 {
+	// 막힌 주소는 비밀번호가 맞아도 들어올 수 없다. 맞았는지도 알려 주지 않는다.
+	if f := a.fails[key]; f != nil && f.Blocked {
 		a.mu.Unlock()
-		reply(w, 429, map[string]any{"error": "wait", "seconds": int(wait.Seconds()) + 1})
+		log.Printf("차단된 주소의 로그인 시도 (%s)", ip)
+		reply(w, 403, map[string]any{"error": "blocked", "ip": key})
 		return
 	}
 	if !good {
-		f.count++
-		f.last = time.Now()
-		if f.count >= freeTries {
-			f.until = f.last.Add(min(15*time.Minute, 30*time.Second<<min(f.count-freeTries, 5)))
-		}
-		a.fails[ip] = f
+		left := a.fail(key)
 		a.mu.Unlock()
-		log.Printf("로그인 실패 (%s, %d회)", ip, f.count)
-		reply(w, 401, map[string]any{"error": "wrong"})
+		log.Printf("로그인 실패 (%s, %d/%d회)", ip, maxFails-left, maxFails)
+		if left == 0 {
+			log.Printf("차단 (%s) 풀려면: remote-browser unblock %s", key, key)
+			reply(w, 403, map[string]any{"error": "blocked", "ip": key})
+			return
+		}
+		reply(w, 401, map[string]any{"error": "wrong", "left": left})
 		return
 	}
-	delete(a.fails, ip)
+	if _, found := a.fails[key]; found {
+		delete(a.fails, key)
+		a.save()
+	}
 	b := make([]byte, 32)
 	rand.Read(b)
 	tok := hex.EncodeToString(b)
@@ -155,8 +147,11 @@ func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 	_, found := a.sessions[tok]
 	delete(a.sessions, tok)
 	a.mu.Unlock()
-	if found && a.onLogout != nil {
-		a.onLogout(tok)
+	if found {
+		log.Printf("로그아웃 (%s)", a.clientIP(r))
+		if a.onLogout != nil {
+			a.onLogout(tok)
+		}
 	}
 	a.setCookie(w, r, "", -1)
 	reply(w, 200, map[string]any{"ok": true})

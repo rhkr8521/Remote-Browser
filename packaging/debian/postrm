@@ -4,6 +4,6 @@ if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
 fi
 if [ "$1" = purge ]; then
-  rm -rf /etc/remote-browser
+  rm -rf /etc/remote-browser /var/log/remote-browser
   echo "브라우저 데이터는 남아 있습니다. 지우려면: sudo docker volume rm remote-browser"
 fi
