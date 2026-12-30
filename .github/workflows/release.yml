@@ -50,7 +50,9 @@ jobs:
       - name: Push
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push "$IMAGE:${TAG#v}-${{ matrix.arch }}"
+          # main과 태그를 함께 올리면 저장소가 가끔 "unknown blob"으로 거부하므로 다시 시도한다.
+          retry() { for i in 1 2 3 4; do "$@" && return; sleep $((i * 10)); done; return 1; }
+          retry docker push "$IMAGE:${TAG#v}-${{ matrix.arch }}"
 
   manifest:
     needs: image
@@ -68,7 +70,8 @@ jobs:
           v=${TAG#v}
           tags=(-t "$IMAGE:$v")
           [ "$v" = edge ] || tags+=(-t "$IMAGE:latest")
-          docker buildx imagetools create "${tags[@]}" "$IMAGE:$v-amd64" "$IMAGE:$v-arm64"
+          retry() { for i in 1 2 3 4; do "$@" && return; sleep $((i * 10)); done; return 1; }
+          retry docker buildx imagetools create "${tags[@]}" "$IMAGE:$v-amd64" "$IMAGE:$v-arm64"
 
   apt:
     if: github.ref_type == 'tag'
