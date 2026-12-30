@@ -379,7 +379,7 @@ setInterval(async () => {
   });
 }, 250);
 
-let server = {}, last = null;
+let server = {}, last = null, freezes = 0, pending = [];
 setInterval(async () => {
   if (!pc || pc.connectionState !== 'connected') { last = null; return; }
   let v, a, rtt = 0, proto = '';
@@ -395,12 +395,16 @@ setInterval(async () => {
   send({ t: 'stat' });
   if (last) {
     const dt = (v.timestamp - last.timestamp) / 1000;
+    // 멈춘 화면은 일부러 초당 몇 장만 보내므로 끊김으로 세지 않는다. 서버 수치가 늦게 오니 3초 뒤에 판단한다.
+    pending.push(Math.max(0, v.freezeCount - last.freezeCount));
+    if (server.captured < 20) pending = [];
+    else if (pending.length > 3) freezes += pending.shift();
     const n = v.jitterBufferEmittedCount - last.jitterBufferEmittedCount;
     window.rbStats = {
       fps: Math.round((v.framesDecoded - last.framesDecoded) / dt), width: v.frameWidth, height: v.frameHeight,
       mbps: +((v.bytesReceived - last.bytesReceived) * 8 / dt / 1e6).toFixed(1), rtt: Math.round(rtt), proto,
       buffer: n ? Math.round((v.jitterBufferDelay - last.jitterBufferDelay) / n * 1000) : 0,
-      dropped: v.framesDropped, lost: v.packetsLost, freezes: v.freezeCount, audioLost: a ? a.concealedSamples : 0,
+      dropped: v.framesDropped, lost: v.packetsLost, freezes, audioLost: a ? a.concealedSamples : 0,
       target: server.kbps, enc: server.enc, server,
     };
     renderStats(window.rbStats, server);

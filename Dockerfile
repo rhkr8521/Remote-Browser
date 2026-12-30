@@ -1,5 +1,5 @@
 FROM golang:1.26-trixie AS build
-RUN apt-get update && apt-get install -y --no-install-recommends libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libyuv-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download
@@ -15,7 +15,7 @@ RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/so
     apt-get install -y --no-install-recommends \
       ca-certificates curl tini util-linux tzdata \
       xvfb openbox x11-xserver-utils x11-xkb-utils xkb-data xclip \
-      pulseaudio \
+      pulseaudio libyuv0 \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
       gstreamer1.0-pulseaudio gstreamer1.0-x mesa-va-drivers $gpu \
       fonts-noto-cjk fonts-noto-color-emoji fonts-liberation; \

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -38,12 +37,13 @@ type Streamer struct {
 	peers map[*Peer]struct{}
 	wake  *sync.Cond
 
-	captureMu sync.Mutex // 화면 캡처 중이거나 크기를 바꾸는 동안 잡는다
-	scale     string     // 화면을 줄여서 보낼 때 캡처 뒤에 붙이는 단계. captureMu로 지킨다
-	hold      atomic.Int32
-	needKey   atomic.Bool
-	fps       atomic.Int32 // 목표 프레임. 서버가 버거우면 낮아진다
-	frames    atomic.Int64 // 지금까지 인코딩한 프레임
+	captureMu       sync.Mutex // 화면 캡처 중이거나 크기를 바꾸는 동안 잡는다
+	outW, outH, fps int        // 보내는 영상의 크기와 목표 프레임. captureMu로 지킨다
+	enc             atomic.Pointer[Encoder]
+	hold            atomic.Int32
+	needKey         atomic.Bool
+	frames          atomic.Int64 // 지금까지 인코딩한 프레임
+	bytes           atomic.Int64 // 지금까지 인코딩한 양
 }
 
 type Peer struct {
@@ -91,7 +91,7 @@ func newStreamer(cfg *Config, profile VideoProfile, udp net.PacketConn, tcp net.
 	s := &Streamer{cfg: cfg, profile: profile, peers: map[*Peer]struct{}{},
 		api: webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(reg), webrtc.WithSettingEngine(se))}
 	s.wake = sync.NewCond(&s.mu)
-	s.fps.Store(int32(profile.FPS))
+	s.setOutput(1920, 1080, profile.FPS, false)
 	// 스트림 ID가 같아야 브라우저가 영상과 소리를 동기화한다.
 	if s.video, err = webrtc.NewTrackLocalStaticRTP(h264, "video", "screen"); err != nil {
 		return nil, err
@@ -151,8 +151,9 @@ func (s *Streamer) captureVideo(pack rtp.Packetizer) error {
 	s.captureMu.Lock()
 	defer s.captureMu.Unlock()
 	kbps := s.targetKbps()
-	src := fmt.Sprintf("ximagesrc use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.fps.Load()) + s.scale
-	p, err := NewPipeline(s.profile.Enc.pipeline(src, kbps))
+	enc := s.enc.Load()
+	src := fmt.Sprintf("ximagesrc name=screen use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.fps)
+	p, err := NewPipeline(enc.pipeline(src, s.outW, s.outH, kbps))
 	if err != nil {
 		return err
 	}
@@ -172,11 +173,11 @@ func (s *Streamer) captureVideo(pack rtp.Packetizer) error {
 			lastKey = now
 			p.Keyframe()
 		}
-		if s.profile.Enc.BitrateProp != "" && now.Sub(lastRate) > 50*time.Millisecond {
+		if enc.BitrateProp != "" && now.Sub(lastRate) > 50*time.Millisecond {
 			lastRate = now
 			if t := s.targetKbps(); t < kbps*97/100 || t > kbps*103/100 || (t == s.cfg.MaxBitrate && t != kbps) {
 				kbps = t
-				p.SetInt(s.profile.Enc.BitrateProp, kbps)
+				p.SetInt(enc.BitrateProp, kbps)
 			}
 		}
 		if f == nil {
@@ -184,6 +185,7 @@ func (s *Streamer) captureVideo(pack rtp.Packetizer) error {
 		}
 		s.frames.Add(1)
 		ts := uint32(f.Time / 100000 * 9)
+		s.bytes.Add(int64(len(f.Data)))
 		for _, pkt := range pack.Packetize(f.Data, 0) {
 			pkt.Timestamp = ts
 			s.video.WriteRTP(pkt)
@@ -229,13 +231,14 @@ func (s *Streamer) audioLoop() {
 	}
 }
 
-// setOutput은 보내는 영상의 크기를 정한다. pauseCapture 안에서 불러야 한다.
-func (s *Streamer) setOutput(w, h int, scaled bool) {
-	s.scale = ""
-	if scaled {
-		s.scale = fmt.Sprintf(" ! videoscale method=bilinear add-borders=false n-threads=%d ! video/x-raw,width=%d,height=%d,pixel-aspect-ratio=1/1",
-			max(1, min(4, runtime.NumCPU()/2)), w, h)
+// setOutput은 보내는 영상의 크기와 프레임, 인코더를 정한다. pauseCapture 안에서 불러야 한다.
+func (s *Streamer) setOutput(w, h, fps int, fast bool) {
+	s.outW, s.outH, s.fps = w, h, fps
+	enc := s.profile.Enc
+	if fast {
+		enc = *s.profile.Fast
 	}
+	s.enc.Store(&enc)
 }
 
 // pauseCapture는 화면 크기를 바꾸는 동안 캡처를 멈춘다.
@@ -301,16 +304,22 @@ func (s *Streamer) connect(offer string, hostIPs []string, onClose func()) (*Pee
 // probe는 영상과 같은 경로로 작은 패킷을 주고받아 지연 변화를 빠르게 알아낸다.
 func (p *Peer) probe(d *webrtc.DataChannel) {
 	start := time.Now()
+	var sentKbps atomic.Int64 // 최근 0.5초 동안 보낸 속도
 	d.OnMessage(func(m webrtc.DataChannelMessage) {
 		var sent, kbps float64
 		if n, _ := fmt.Sscanf(string(m.Data), "%g %g", &sent, &kbps); n == 2 {
 			if rtt := time.Since(start).Seconds()*1000 - sent; rtt >= 0 && kbps >= 0 {
-				p.rate.onProbe(rtt, kbps)
+				p.rate.onProbe(rtt, kbps, sentKbps.Load())
 			}
 		}
 	})
 	d.OnOpen(func() {
+		var past []int64
 		for d.ReadyState() == webrtc.DataChannelStateOpen {
+			if past = append(past, p.s.bytes.Load()); len(past) > 5 {
+				sentKbps.Store((past[len(past)-1] - past[0]) * 8 / 500)
+				past = past[1:]
+			}
 			if d.SendText(fmt.Sprintf("%.1f", time.Since(start).Seconds()*1000)) != nil {
 				return
 			}
@@ -456,7 +465,9 @@ func (r *rateControl) onReport(seq, totalLost uint32) {
 
 // onProbe는 0.1초마다 잰 왕복 시간(ms)과 최근 수신 속도를 받는다.
 // 세 번 연속으로 지연이 늘었으면 회선에 패킷이 쌓이는 중이므로 곧바로 낮춘다.
-func (r *rateControl) onProbe(rtt, recvKbps float64) {
+//
+// 보낸 만큼 다 받고 있다면 회선이 아니라 서버나 접속한 PC가 바빠 응답이 늦은 것이다.
+func (r *rateControl) onProbe(rtt, recvKbps float64, sentKbps int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.minRTT == 0 || rtt < r.minRTT {
@@ -469,7 +480,7 @@ func (r *rateControl) onProbe(rtt, recvKbps float64) {
 		r.recent = r.recent[1:]
 	}
 	queue := slices.Min(r.recent) - r.minRTT
-	if len(r.recent) < 3 || queue < 50 {
+	if len(r.recent) < 3 || queue < 50 || (queue < 600 && recvKbps >= float64(sentKbps)*0.85) {
 		return
 	}
 	since := r.now().Sub(r.lastDown)

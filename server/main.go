@@ -39,6 +39,7 @@ type Server struct {
 	limit        *limiter
 	wantW, wantH int // 사용자의 창 크기
 	outW, outH   int // 보내는 영상 크기
+	outFast      bool
 }
 
 type Client struct {
@@ -116,7 +117,7 @@ func main() {
 	}
 	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, input: input, clients: map[*Client]struct{}{}, limit: newLimiter(profile)}
 	s.auth.onLogout = s.kick
-	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }, s.drawn.tick); err != nil {
+	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }, func(t time.Time) { screenChanged(); s.drawn.tick(t) }); err != nil {
 		log.Fatalf("X 이벤트 오류: %v", err)
 	}
 	stream.start()
@@ -345,14 +346,14 @@ func (s *Server) applySize() {
 	w, h := fitSize(s.wantW, s.wantH, maxW*maxH)
 	ow, oh := fitSize(w, h, s.limit.pixels)
 	hz := s.limit.fps
-	if w == d.w && h == d.h && hz == d.hz && ow == s.outW && oh == s.outH {
+	if w == d.w && h == d.h && hz == d.hz && ow == s.outW && oh == s.outH && s.limit.fast == s.outFast {
 		return
 	}
 	s.stream.pauseCapture(func() {
 		d.resize(w, h, hz)
 		s.outW, s.outH = fitSize(d.w, d.h, s.limit.pixels)
-		s.stream.setOutput(s.outW, s.outH, s.outW < d.w)
-		s.stream.fps.Store(int32(d.hz))
+		s.outFast = s.limit.fast
+		s.stream.setOutput(s.outW, s.outH, d.hz, s.outFast)
 	})
 	s.stream.needKey.Store(true)
 	s.broadcast(map[string]any{"t": "size", "w": d.w, "h": d.h})
@@ -360,7 +361,7 @@ func (s *Server) applySize() {
 
 // stat은 디버그 화면에 보여 줄 서버 쪽 정보다.
 func (s *Server) stat() map[string]any {
-	h, enc := s.health.get(), s.stream.profile.Enc
+	h, enc := s.health.get(), s.stream.enc.Load()
 	s.resize.Lock()
 	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.outW < s.desktop.w
 	s.resize.Unlock()

@@ -68,7 +68,7 @@ docker compose -f compose.yml -f compose.gpu.yml up -d
 
 - 화면 아래 가운데의 초록색 선에 마우스를 올리면 전체 화면, 소리 조절, 디버그 정보, 로그아웃 버튼이 나옵니다. 소리 크기는 내 브라우저에서만 바뀝니다.
 - **디버그 정보**에서 화질, fps, GPU 가속 여부, 서버 CPU, 네트워크 상태를 볼 수 있습니다. 영상이 버벅거리면 `원격 Chrome`과 `내 화면`의 fps, `서버 CPU`를 먼저 확인하세요.
-- 서버가 버거우면 Chrome 크기는 그대로 두고 영상의 해상도, 프레임 순서로 자동으로 낮추고, 여유가 생기면 되돌립니다.
+- 서버가 버거우면 Chrome 크기는 그대로 두고 인코더 설정, 영상 해상도, 프레임 순서로 자동으로 낮추고, 여유가 생기면 되돌립니다. Chrome이 60fps를 그리지 못하면 해상도를 지키고 30fps로 고르게 보냅니다.
 - 한글은 내 컴퓨터의 입력기로 조합한 뒤 완성된 글자가 전송됩니다.
 - 복사와 붙여넣기는 양방향으로 됩니다(텍스트만).
 - `Ctrl+T`, `Ctrl+W` 같은 키는 HTTPS로 접속해 전체 화면으로 바꾸면 원격으로 전달됩니다(Chrome, Edge).
@@ -102,6 +102,7 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 | `server/stream.go` | WebRTC 전송, 화질 자동 조절 |
 | `server/encoder.go` | 인코더 속도 측정과 선택 |
 | `server/gst.c` | 화면·소리 캡처와 인코딩 (GStreamer) |
+| `server/convert.c` | 색 변환과 축소 (libyuv) |
 | `server/input.go` | 키보드, 마우스, 한글, 클립보드, 커서 |
 | `server/auth.go` | 로그인과 세션 |
 | `server/listen.go` | HTTP, HTTPS, WebRTC를 포트 하나로 처리 |

@@ -2,6 +2,7 @@ package main
 
 /*
 #cgo pkg-config: gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
+#cgo LDFLAGS: -lyuv
 #include <stdlib.h>
 #include "gst.h"
 */
@@ -22,6 +23,16 @@ type Frame struct {
 var errPipelineEnded = errors.New("pipeline ended")
 
 func gstInit() { C.pipe_init() }
+
+func skipSame(on bool) {
+	v := C.int(0)
+	if on {
+		v = 1
+	}
+	C.skip_enable(v)
+}
+func screenChanged()       { C.skip_dirty() }
+func skippedFrames() int64 { return int64(C.skip_count()) }
 
 func gstHas(element string) bool {
 	n := C.CString(element)

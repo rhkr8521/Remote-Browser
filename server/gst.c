@@ -2,13 +2,36 @@
 #include <gst/gst.h>
 #include <gst/app/gstappsink.h>
 #include <gst/video/video.h>
+#include <stdatomic.h>
 #include <string.h>
 
 struct Pipe {
     GstElement *pipeline, *sink, *enc;
 };
 
-void pipe_init(void) { gst_init(NULL, NULL); }
+void pipe_init(void) { gst_init(NULL, NULL); convert_register(); }
+
+static atomic_int skip_on, dirty;
+static atomic_ullong skipped;
+void skip_enable(int on) { skip_on = on; }
+void skip_dirty(void) { dirty = 1; }
+uint64_t skip_count(void) { return skipped; }
+
+// 30fps 영상이면 한 장 걸러 한 장이 똑같으므로 첫 번째 같은 프레임은 버린다.
+// 그 뒤로도 그대로면 멈춘 화면이니 잠깐 더 보내 화질을 채우고, 이후 초당 4장만 보낸다.
+static GstPadProbeReturn on_frame(GstPad *pad, GstPadProbeInfo *info, gpointer same) {
+    int *n = same;
+    if (atomic_exchange(&dirty, 0) || !skip_on) {
+        *n = 0;
+        return GST_PAD_PROBE_OK;
+    }
+    ++*n;
+    if (*n == 1 || (*n > 45 && *n % 15)) {
+        skipped++;
+        return GST_PAD_PROBE_DROP;
+    }
+    return GST_PAD_PROBE_OK;
+}
 
 int pipe_has_element(const char *name) {
     GstElementFactory *f = gst_element_factory_find(name);
@@ -30,6 +53,13 @@ Pipe *pipe_new(const char *desc, char **err) {
     p->pipeline = pl;
     p->sink = gst_bin_get_by_name(GST_BIN(pl), "sink");
     p->enc = gst_bin_get_by_name(GST_BIN(pl), "enc");
+    GstElement *screen = gst_bin_get_by_name(GST_BIN(pl), "screen");
+    if (screen) {
+        GstPad *pad = gst_element_get_static_pad(screen, "src");
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, on_frame, g_new0(int, 1), g_free);
+        gst_object_unref(pad);
+        gst_object_unref(screen);
+    }
 
     // 영상과 음성이 같은 시계를 쓰게 해야 립싱크가 맞는다.
     GstClock *clock = gst_system_clock_obtain();
@@ -86,6 +116,7 @@ void pipe_set_int(Pipe *p, const char *prop, int value) {
 }
 
 void pipe_keyframe(Pipe *p) {
+    skip_dirty(); // 멈춘 화면이어도 바로 한 장 보내야 한다
     gst_element_send_event(p->sink,
         gst_video_event_new_upstream_force_key_unit(GST_CLOCK_TIME_NONE, TRUE, 0));
 }

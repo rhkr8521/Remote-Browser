@@ -86,6 +86,7 @@ func TestRateControl(t *testing.T) {
 	r := newRateControl(12000)
 	r.now = func() time.Time { return clock }
 	var seq, lost uint32
+	sent := int64(12000)
 	run := func(secs int, loss, rtt, recv float64) int {
 		for i := 0; i < secs; i++ {
 			seq += 1000
@@ -93,13 +94,16 @@ func TestRateControl(t *testing.T) {
 			r.onReport(seq, lost)
 			for j := 0; j < 10; j++ {
 				clock = clock.Add(100 * time.Millisecond)
-				r.onProbe(rtt, recv)
+				r.onProbe(rtt, recv, sent)
 			}
 		}
 		return r.get()
 	}
 	if v := run(20, 0.03, 20, 8000); v != 12000 {
 		t.Fatalf("3%% 손실에서 화질이 유지되어야 함: %d", v)
+	}
+	if v := run(20, 0, 150, 11500); v != 12000 {
+		t.Fatalf("보낸 만큼 받고 있으면 응답이 늦어도 화질을 지켜야 함: %d", v)
 	}
 	if v := run(1, 0, 400, 6000); v > 6000 {
 		t.Fatalf("회선이 막히면 받은 속도 아래로 내려가야 함: %d", v)
@@ -124,9 +128,10 @@ func TestModelineRefreshRate(t *testing.T) {
 
 func TestLimiter(t *testing.T) {
 	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080})
+	drawn := 60
 	run := func(sec, captured, cpu int) (n int) {
 		for range sec {
-			if l.step(min(l.pixels, 1920*1080), captured, cpu) {
+			if l.step(min(l.pixels, 1920*1080), captured, drawn, cpu) {
 				n++
 			}
 		}
@@ -148,6 +153,14 @@ func TestLimiter(t *testing.T) {
 	run(2*1800*4, 60, 20)
 	if l.pixels != 1920*1080 || l.fps != 60 {
 		t.Fatalf("여유가 생기면 원래대로 돌아와야 한다: %+v", l.limits)
+	}
+	l = newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080, Fast: &Encoder{}})
+	if run(4, 40, 99) != 1 || !l.fast || l.pixels != 1920*1080 {
+		t.Fatalf("해상도보다 인코더 설정을 먼저 바꿔야 한다: %+v", l.limits)
+	}
+	drawn = 35
+	if run(4, 40, 99) != 1 || l.fps != 30 || l.pixels != 1920*1080 {
+		t.Fatalf("Chrome이 느리면 해상도를 지키고 30fps로 바꿔야 한다: %+v", l.limits)
 	}
 }
 

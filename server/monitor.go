@@ -13,6 +13,9 @@ import (
 
 const hdPixels = 1280 * 720
 
+// softPixels까지는 해상도를 먼저 낮추고, 그 아래로는 프레임을 30으로 낮춘 뒤에만 내려간다.
+const softPixels = 1600 * 900
+
 // Health는 디버그 화면에 보여 주는 서버 상태다.
 type Health struct {
 	Captured  int  // 1초 동안 인코딩한 프레임
@@ -35,23 +38,28 @@ func (d *drawCounter) tick(now time.Time) {
 	d.last = now
 }
 
-type limits struct{ pixels, fps int }
+type limits struct {
+	pixels, fps int
+	fast        bool // 화질보다 속도를 우선하는 인코더 설정
+}
 
-// limiter는 서버가 버거울 때 해상도를, 그래도 안 되면 프레임을 낮춘다.
+// limiter는 서버가 버거울 때 인코더 설정, 해상도, 프레임 순서로 낮춘다.
+// Chrome부터 60fps를 못 그리면 해상도를 낮춰도 소용없으므로 바로 30fps로 바꾼다.
 // 시작할 때 잰 속도는 Chrome이 쉬고 있을 때의 값이라 실제 부하를 보고 다시 맞춰야 한다.
 type limiter struct {
 	limits
+	hasFast       bool
 	prev          []limits
 	slow, hot, ok int // 각 상태가 이어진 시간(초)
 	wait          int // 다시 올려 보기까지 기다릴 시간(초)
 }
 
 func newLimiter(p VideoProfile) *limiter {
-	return &limiter{limits: limits{p.MaxPixels, p.FPS}, wait: 60}
+	return &limiter{limits: limits{pixels: p.MaxPixels, fps: p.FPS}, hasFast: p.Fast != nil, wait: 60}
 }
 
 // step은 1초마다 부른다. 한도를 바꿨으면 true다.
-func (l *limiter) step(pixels, captured, cpu int) bool {
+func (l *limiter) step(pixels, captured, drawn, cpu int) bool {
 	count := func(n *int, on bool) {
 		if on {
 			*n++
@@ -67,10 +75,16 @@ func (l *limiter) step(pixels, captured, cpu int) bool {
 	next := l.limits
 	switch {
 	case l.slow >= 4 || l.hot >= 10:
-		if pixels > hdPixels {
-			next.pixels = max(hdPixels, pixels*7/10)
-		} else if l.fps > 30 {
+		if l.hasFast && !l.fast {
+			next.fast = true
+		} else if l.fps > 30 && (pixels <= softPixels || drawn*100 < l.fps*75) {
 			next.fps = 30
+		} else if pixels > hdPixels {
+			floor := hdPixels
+			if l.fps > 30 {
+				floor = softPixels
+			}
+			next.pixels = max(floor, pixels*7/10)
 		} else {
 			return false
 		}
@@ -130,17 +144,18 @@ func (m *Monitor) get() Health { m.mu.Lock(); defer m.mu.Unlock(); return m.heal
 
 func (s *Server) monitor() {
 	var busy, total uint64
-	var frames, draws int64
+	var frames, draws, skips int64
 	seen, gpu := 0, false
 	for range time.Tick(time.Second) {
 		b, _ := os.ReadFile("/proc/stat")
 		nb, nt := cpuTimes(string(b))
-		nf, nd := s.stream.frames.Load(), s.drawn.n.Load()
+		nf, nd, ns := s.stream.frames.Load(), s.drawn.n.Load(), skippedFrames()
 		h := Health{Captured: int(nf - frames), Drawn: int(nd - draws)}
+		handled := h.Captured + int(ns-skips) // 건너뛴 것도 제때 처리한 프레임이다
 		if nt > total {
 			h.CPU = int((nb - busy) * 100 / (nt - total))
 		}
-		busy, total, frames, draws = nb, nt, nf, nd
+		busy, total, frames, draws, skips = nb, nt, nf, nd, ns
 		if s.stream.idle() {
 			seen = 0
 			continue
@@ -153,14 +168,15 @@ func (s *Server) monitor() {
 		s.health.mu.Lock()
 		s.health.health = h
 		s.health.mu.Unlock()
-		if seen < 4 || h.Captured == 0 { // 막 연결했거나 화면 크기를 바꾸는 중
+		if seen < 4 || handled == 0 { // 막 연결했거나 화면 크기를 바꾸는 중
 			continue
 		}
 		s.resize.Lock()
-		changed := s.limit.step(s.outW*s.outH, h.Captured, h.CPU)
+		changed := s.limit.step(s.outW*s.outH, handled, h.Drawn, h.CPU)
+		skipSame(h.Drawn*100 <= s.limit.fps*60)
 		if changed {
 			s.applySize()
-			log.Printf("서버 부하에 맞춰 영상을 %d×%d, %d fps로 바꿉니다 (CPU %d%%, 인코딩 %d fps)", s.outW, s.outH, s.limit.fps, h.CPU, h.Captured)
+			log.Printf("서버 부하에 맞춰 영상을 %s, %d×%d, %d fps로 바꿉니다 (CPU %d%%, 처리 %d fps)", s.stream.enc.Load().Name, s.outW, s.outH, s.limit.fps, h.CPU, handled)
 		}
 		s.resize.Unlock()
 	}
