@@ -187,7 +187,9 @@ func (d *Desktop) startChrome() {
 		d.mu.Lock()
 		if d.node != "" {
 			// 가상 화면에는 실제 수직동기가 없어 기다리면 오히려 프레임을 놓친다.
-			all = append(all, "--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl-egl", "--disable-gpu-vsync", "--render-node-override="+d.node)
+			all = append(all, "--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl-egl", "--disable-gpu-vsync", "--render-node-override="+d.node,
+				// GPU가 푼 영상은 이 가상 화면에 그릴 수 없어 재생이 오류로 멈춘다.
+				"--disable-accelerated-video-decode")
 		}
 		d.mu.Unlock()
 		return append(append(all, d.cfg.ChromeFlags...), d.cfg.StartURL)
