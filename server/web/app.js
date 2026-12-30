@@ -3,13 +3,21 @@ const $ = (id) => document.getElementById(id);
 const ko = navigator.language.startsWith('ko');
 document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
-  user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', full: '전체 화면', stats: '연결 정보', logout: '로그아웃',
+  user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', full: '전체 화면', stats: '디버그 정보', logout: '로그아웃',
   wrong: '로그인 정보가 맞지 않습니다.', wait: (s) => `로그인 시도가 너무 많습니다. ${s}초 뒤에 다시 시도하세요.`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
+  d: {
+    play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
+    drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', limited: '서버 속도에 맞춰 해상도나 프레임을 낮춤', full: '없음',
+  },
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
-  user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', full: 'Full screen', stats: 'Connection info', logout: 'Log out',
+  user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', full: 'Full screen', stats: 'Debug info', logout: 'Log out',
   wrong: 'Those login details are not correct.', wait: (s) => `Too many attempts. Try again in ${s} seconds.`, net: 'Cannot reach the server. Try again shortly.',
+  d: {
+    play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
+    drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', limited: 'Resolution or frame rate lowered to match server speed', full: 'None',
+  },
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
   media: (p) => `Video cannot connect. Check that port ${p} (UDP or TCP) is open on the server.`,
 };
@@ -295,7 +303,35 @@ $('b-full').onclick = async () => {
   }
   keys.focus();
 };
-$('b-stats').onclick = () => { $('stats').hidden = !$('stats').hidden; keys.focus(); };
+// 한 번 켜 두면 다음에 접속해도 보인다.
+$('stats').hidden = localStorage.getItem('debug') !== '1';
+$('b-stats').onclick = () => {
+  const off = $('stats').hidden = !$('stats').hidden;
+  localStorage.setItem('debug', off ? '0' : '1');
+  keys.focus();
+};
+function renderStats(s, sv) {
+  if ($('stats').hidden) return;
+  const d = T.d, gpu = (on) => (on ? d.gpu : d.soft);
+  const rows = [[d.play, `${s.fps} fps · ${s.width}×${s.height}`]];
+  if (sv.enc) rows.push(
+    [d.draw, d.drawn(sv.drawn, sv.hz)],
+    [d.encode, `${sv.captured} fps · ${gpu(sv.hw)} (${sv.enc})`],
+    [d.gfx, gpu(sv.chromeGPU)],
+    [d.cpu, `${sv.cpu}%`],
+    [d.limit, sv.limited ? d.limited : d.full],
+  );
+  rows.push(
+    [d.rate, `${s.mbps} Mbps (${d.max} ${((s.target || 0) / 1000).toFixed(1)})`],
+    [d.net, `${s.rtt} ms · ${d.buffer} ${s.buffer} ms · ${s.proto.toUpperCase()}`],
+    [d.loss, `${s.lost} / ${s.dropped} / ${s.freezes}`],
+  );
+  $('stats').replaceChildren(...rows.flatMap(([k, v]) => {
+    const t = document.createElement('dt'), b = document.createElement('dd');
+    t.textContent = k; b.textContent = v;
+    return [t, b];
+  }));
+}
 
 let recvKbps = 0, lastRecv = null;
 setInterval(async () => {
@@ -330,10 +366,9 @@ setInterval(async () => {
       mbps: +((v.bytesReceived - last.bytesReceived) * 8 / dt / 1e6).toFixed(1), rtt: Math.round(rtt), proto,
       buffer: n ? Math.round((v.jitterBufferDelay - last.jitterBufferDelay) / n * 1000) : 0,
       dropped: v.framesDropped, lost: v.packetsLost, freezes: v.freezeCount, audioLost: a ? a.concealedSamples : 0,
-      target: server.kbps, enc: server.enc,
+      target: server.kbps, enc: server.enc, server,
     };
-    const s = window.rbStats;
-    $('stats').textContent = `${s.width}×${s.height}  ${s.fps} fps\n${s.mbps} Mbps (max ${((s.target || 0) / 1000).toFixed(1)})  ${s.enc || ''}\nRTT ${s.rtt} ms  buffer ${s.buffer} ms  ${s.proto}\nlost ${s.lost}  dropped ${s.dropped}  freezes ${s.freezes}`;
+    renderStats(window.rbStats, server);
   }
   last = v;
 }, 1000);

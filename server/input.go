@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/damage"
 	"github.com/jezek/xgb/xfixes"
 	"github.com/jezek/xgb/xproto"
 	"github.com/jezek/xgb/xtest"
@@ -256,8 +257,8 @@ func readClipboard() string {
 	return string(b)
 }
 
-// watchX는 커서 모양과 클립보드가 바뀔 때마다 알려 준다.
-func watchX(onCursor func(cursorMsg), onClipboard func(string)) error {
+// watchX는 커서 모양, 클립보드, 화면 내용이 바뀔 때마다 알려 준다.
+func watchX(onCursor func(cursorMsg), onClipboard func(string), onDraw func(time.Time)) error {
 	x, err := xgb.NewConn()
 	if err != nil {
 		return err
@@ -275,6 +276,19 @@ func watchX(onCursor func(cursorMsg), onClipboard func(string)) error {
 	}
 	xfixes.SelectCursorInput(x, root, xfixes.CursorNotifyMaskDisplayCursor)
 	xfixes.SelectSelectionInput(x, root, atom.Atom, xfixes.SelectionEventMaskSetSelectionOwner)
+	if err := damage.Init(x); err != nil {
+		return err
+	}
+	if _, err := damage.QueryVersion(x, 1, 1).Reply(); err != nil {
+		return err
+	}
+	dmg, err := damage.NewDamageId(x)
+	if err != nil {
+		return err
+	}
+	if err := damage.CreateChecked(x, dmg, xproto.Drawable(root), damage.ReportLevelNonEmpty).Check(); err != nil {
+		return err
+	}
 	go func() {
 		for {
 			ev, err := x.WaitForEvent()
@@ -282,6 +296,9 @@ func watchX(onCursor func(cursorMsg), onClipboard func(string)) error {
 				return
 			}
 			switch ev.(type) {
+			case damage.NotifyEvent:
+				damage.Subtract(x, dmg, 0, 0) // 비워야 다음 변화를 알려 준다
+				onDraw(time.Now())
 			case xfixes.CursorNotifyEvent:
 				if c, err := xfixes.GetCursorImage(x).Reply(); err == nil {
 					onCursor(encodeCursor(c))

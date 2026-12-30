@@ -90,8 +90,7 @@ func (e Encoder) measure() (float64, error) {
 // chooseEncoder는 장치 이름이 아니라 실측 속도로 인코더를 고른다.
 // 하드웨어 인코더가 있어도 목표 프레임을 못 내는 GPU가 있기 때문이다.
 func chooseEncoder(want string, fps int) VideoProfile {
-	const full = 3840 * 2160
-	const hd = 1280 * 720
+	const full = maxW * maxH
 	var tested []Encoder
 	for _, e := range encoders() {
 		if want != "auto" && e.Name != want && !(want == "vaapi" && e.Name == "vaapi-lp") {
@@ -109,8 +108,13 @@ func chooseEncoder(want string, fps int) VideoProfile {
 		log.Printf("인코더 %-10s 1080p %.0f fps", e.Name, v)
 		tested = append(tested, e)
 		// Chrome 자체도 CPU를 쓰므로 소프트웨어 인코더에는 여유를 더 둔다.
-		if (e.Hardware && v >= float64(fps)*1.3) || (!e.Hardware && v >= float64(fps)*1.6) {
-			return VideoProfile{e, fps, full}
+		need := float64(fps) * 1.6
+		if e.Hardware {
+			need = float64(fps) * 1.3
+		}
+		if v >= need {
+			// 1080p에서 잰 속도이므로 더 큰 화면은 여유가 있는 만큼만 허용한다.
+			return VideoProfile{e, fps, min(full, int(1920*1080*v/need))}
 		}
 	}
 	if len(tested) == 0 {
@@ -134,7 +138,7 @@ func chooseEncoder(want string, fps int) VideoProfile {
 	}
 	p := VideoProfile{best, fps, full}
 	if score(best) < float64(fps)*1.6 {
-		p.MaxPixels = hd // 느린 장비에서는 해상도를 먼저 낮춘다
+		p.MaxPixels = hdPixels // 느린 장비에서는 해상도를 먼저 낮춘다
 		if score(best)*2.25 < float64(fps)*1.6 {
 			p.FPS = min(fps, 30)
 		}

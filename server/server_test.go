@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,5 +109,50 @@ func TestRateControl(t *testing.T) {
 	}
 	if v := run(10, 0.4, 20, 3000); v > 3000 {
 		t.Fatalf("큰 손실에서 내려가야 함: %d", v)
+	}
+}
+
+func TestModelineRefreshRate(t *testing.T) {
+	for _, c := range [][3]int{{1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}, {686, 874, 60}, {1280, 720, 30}} {
+		var mhz float64
+		fmt.Sscan(modeline(c[0], c[1], c[2])[1], &mhz)
+		if hz := mhz * 1e6 / float64(c[0]*c[1]); math.Abs(hz-float64(c[2])) > 0.01 {
+			t.Errorf("%dx%d: %.2f Hz, want %d", c[0], c[1], hz, c[2])
+		}
+	}
+}
+
+func TestLimiter(t *testing.T) {
+	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080})
+	run := func(sec, captured, cpu int) (n int) {
+		for range sec {
+			if l.step(min(l.pixels, 1920*1080), captured, cpu) {
+				n++
+			}
+		}
+		return n
+	}
+	if run(120, 60, 80) != 0 || run(3, 30, 80) != 0 || run(1, 60, 80) != 0 {
+		t.Fatal("정상이거나 잠깐 느린 경우에는 바꾸지 않아야 한다")
+	}
+	if run(4, 40, 99) != 1 || l.pixels >= 1920*1080 || l.fps != 60 {
+		t.Fatalf("먼저 해상도를 낮춰야 한다: %+v", l.limits)
+	}
+	run(60, 20, 99)
+	if l.pixels != hdPixels || l.fps != 30 {
+		t.Fatalf("계속 느리면 720p 30fps까지 낮춰야 한다: %+v", l.limits)
+	}
+	if run(60, 30, 99) != 0 {
+		t.Fatal("더 낮출 수 없으면 그대로 둔다")
+	}
+	run(2*1800*4, 60, 20)
+	if l.pixels != 1920*1080 || l.fps != 60 {
+		t.Fatalf("여유가 생기면 원래대로 돌아와야 한다: %+v", l.limits)
+	}
+}
+
+func TestCPUTimes(t *testing.T) {
+	if b, n := cpuTimes("cpu  10 0 5 80 5 0 0 0 3 0\ncpu0 1 1 1 1\n"); b != 15 || n != 100 {
+		t.Fatalf("busy=%d total=%d", b, n)
 	}
 }

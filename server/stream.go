@@ -40,6 +40,8 @@ type Streamer struct {
 	captureMu sync.Mutex // 화면 캡처 중이거나 크기를 바꾸는 동안 잡는다
 	hold      atomic.Int32
 	needKey   atomic.Bool
+	fps       atomic.Int32 // 목표 프레임. 서버가 버거우면 낮아진다
+	frames    atomic.Int64 // 지금까지 인코딩한 프레임
 }
 
 type Peer struct {
@@ -87,6 +89,7 @@ func newStreamer(cfg *Config, profile VideoProfile, udp net.PacketConn, tcp net.
 	s := &Streamer{cfg: cfg, profile: profile, peers: map[*Peer]struct{}{},
 		api: webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(reg), webrtc.WithSettingEngine(se))}
 	s.wake = sync.NewCond(&s.mu)
+	s.fps.Store(int32(profile.FPS))
 	// 스트림 ID가 같아야 브라우저가 영상과 소리를 동기화한다.
 	if s.video, err = webrtc.NewTrackLocalStaticRTP(h264, "video", "screen"); err != nil {
 		return nil, err
@@ -146,7 +149,7 @@ func (s *Streamer) captureVideo(pack rtp.Packetizer) error {
 	s.captureMu.Lock()
 	defer s.captureMu.Unlock()
 	kbps := s.targetKbps()
-	src := fmt.Sprintf("ximagesrc use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.profile.FPS)
+	src := fmt.Sprintf("ximagesrc use-damage=false show-pointer=false ! video/x-raw,framerate=%d/1", s.fps.Load())
 	p, err := NewPipeline(s.profile.Enc.pipeline(src, kbps))
 	if err != nil {
 		return err
@@ -177,6 +180,7 @@ func (s *Streamer) captureVideo(pack rtp.Packetizer) error {
 		if f == nil {
 			continue
 		}
+		s.frames.Add(1)
 		ts := uint32(f.Time / 100000 * 9)
 		for _, pkt := range pack.Packetize(f.Data, 0) {
 			pkt.Timestamp = ts

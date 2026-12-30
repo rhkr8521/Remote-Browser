@@ -20,7 +20,7 @@ type Desktop struct {
 	mu       sync.Mutex
 	procs    map[string]*exec.Cmd
 	stopping bool
-	w, h     int
+	w, h, hz int
 }
 
 func (d *Desktop) keep(name string, args ...string) {
@@ -61,7 +61,7 @@ func (d *Desktop) keep(name string, args ...string) {
 	}()
 }
 
-func startDesktop(cfg *Config) (*Desktop, error) {
+func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}}
 	display := os.Getenv("DISPLAY")
 	num := strings.TrimPrefix(display, ":")
@@ -81,7 +81,7 @@ func startDesktop(cfg *Config) (*Desktop, error) {
 	exec.Command("setxkbmap", "us").Run()
 	exec.Command("xset", "r", "off").Run() // 키 반복은 사용자 쪽 키보드가 만든다
 	exec.Command("xset", "s", "off").Run()
-	d.resize(1920, 1080)
+	d.resize(1920, 1080, fps)
 
 	d.keep("PulseAudio", "pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--log-level=error",
 		"-L", "module-native-protocol-unix", "-L", "module-null-sink sink_name=out rate=48000 channels=2", "-L", "module-always-sink")
@@ -117,22 +117,28 @@ func (d *Desktop) startChrome() {
 }
 
 // resize는 실제로 적용된 크기를 돌려준다. H.264 때문에 가로세로는 짝수여야 한다.
-func (d *Desktop) resize(w, h int) bool {
-	if w == d.w && h == d.h {
+func (d *Desktop) resize(w, h, hz int) bool {
+	if w == d.w && h == d.h && hz == d.hz {
 		return false
 	}
-	mode := fmt.Sprintf("%dx%d", w, h)
-	if w != maxW || h != maxH {
-		s := fmt.Sprint
-		exec.Command("xrandr", "--newmode", mode, "60", s(w), s(w), s(w), s(w), s(h), s(h), s(h), s(h)).Run()
-		exec.Command("xrandr", "--addmode", "screen", mode).Run()
-	}
+	line := modeline(w, h, hz)
+	mode := line[0]
+	exec.Command("xrandr", append([]string{"--newmode"}, line...)...).Run()
+	exec.Command("xrandr", "--addmode", "screen", mode).Run()
 	if out, err := exec.Command("xrandr", "--output", "screen", "--mode", mode).CombinedOutput(); err != nil {
 		log.Printf("화면 크기 %s 변경 실패: %s", mode, strings.TrimSpace(string(out)))
 		return false
 	}
-	d.w, d.h = w, h
+	d.w, d.h, d.hz = w, h, hz
 	return true
+}
+
+// modeline은 주사율이 정확히 hz가 되는 화면 모드를 만든다. Chrome은 이 주사율에
+// 맞춰 그리므로, 픽셀 클럭(MHz)이 틀리면 영상 프레임을 버린다.
+func modeline(w, h, hz int) []string {
+	s := fmt.Sprint
+	return []string{fmt.Sprintf("%dx%d@%d", w, h, hz), fmt.Sprintf("%.6f", float64(w*h*hz)/1e6),
+		s(w), s(w), s(w), s(w), s(h), s(h), s(h), s(h)}
 }
 
 // fitSize는 요청한 창 크기를 화면 한도와 인코더 성능에 맞춘다.

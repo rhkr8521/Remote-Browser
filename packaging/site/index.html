@@ -1,12 +1,21 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Remote Browser</title>
+<script>
+// 한국어 브라우저에는 한국어, 나머지에는 영어를 보여 준다. 직접 고른 언어가 있으면 그것을 따른다.
+{
+  let lang;
+  try { lang = localStorage.getItem('lang'); } catch {}
+  if (lang !== 'ko' && lang !== 'en') lang = /^ko\b/i.test(navigator.language) ? 'ko' : 'en';
+  document.documentElement.lang = lang;
+}
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="주소만 치면 내 서버의 Chrome이 브라우저에 바로 열립니다. 1080p 60fps 영상과 소리, apt 설치, x64와 arm64 지원.">
+<meta name="description" content="Open Chrome on your own server from any browser. 1080p 60 fps video with sound, installs with apt, x64 and arm64.">
 <meta property="og:title" content="Remote Browser">
-<meta property="og:description" content="주소만 치면 내 서버의 Chrome이 브라우저에 바로 열립니다.">
+<meta property="og:description" content="Open Chrome on your own server from any browser.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://rhkr8521.github.io/Remote-Browser/">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -16,6 +25,7 @@
 <style>
 :root { color-scheme: light dark; --bg: #fff; --ink: #14211d; --dim: #52635c; --line: #d5dfda; --soft: #eaf3ee; --link: #1a6351; --field: #17604f; --sun: #ffcf4a; --code: #10231d; }
 @media (prefers-color-scheme: dark) { :root { --bg: #111917; --ink: #e9f1ed; --dim: #a3b5ad; --line: #2d3d37; --soft: #192622; --link: #7fd0b8; --field: #124c3f; --code: #0a1310; } }
+:root[lang=en] span[lang=ko], :root[lang=ko] span[lang=en] { display: none; }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.65 "IBM Plex Sans KR", "Noto Sans KR", system-ui, sans-serif; word-break: keep-all; overflow-wrap: break-word; overflow-x: clip; }
@@ -32,8 +42,10 @@ h3 { font-size: 19px; line-height: 1.4; }
 .hero { background: var(--field); color: #fff; padding: 0 max(5vw, 18px); overflow: hidden; }
 .hero a { color: #fff; }
 nav { display: flex; align-items: center; gap: 4px 24px; min-height: 76px; }
+nav a, nav button { white-space: nowrap; flex: none; }
 nav a { text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
-nav a:hover { text-decoration: underline; }
+nav a:hover, nav button:hover { text-decoration: underline; }
+nav button { font: inherit; color: #fff; background: none; border: 0; padding: 0; min-height: 44px; cursor: pointer; }
 nav .name { font-weight: 700; font-size: 19px; gap: 10px; margin-right: auto; }
 nav svg { width: 32px; height: 32px; }
 .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(28px, 4vw, 60px); align-items: center; }
@@ -88,6 +100,7 @@ footer p { flex: 1 1 320px; }
 }
 @media (max-width: 600px) {
   nav { gap: 4px 16px; }
+  nav a[href='#install'] { display: none; }
   .facts, .more { grid-template-columns: minmax(0, 1fr); }
   dl div { grid-template-columns: minmax(0, 1fr); }
   .cmd pre { padding: 58px 16px 16px; }
@@ -99,18 +112,19 @@ footer p { flex: 1 1 320px; }
 
 <header class="hero">
   <div class="in">
-    <nav aria-label="주요 메뉴">
+    <nav aria-label="Main">
       <a class="name" href="./"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="5" width="36" height="30" rx="6" fill="#eaf3ee"/><rect x="6" y="14" width="28" height="17" rx="2.5" fill="#1f6f5c"/><circle cx="8.5" cy="9.6" r="1.6" fill="#1f6f5c"/><circle cx="13.5" cy="9.6" r="1.6" fill="#1f6f5c"/><path d="M17 18.5v8l7-4z" fill="#ffcf4a"/></svg>Remote Browser</a>
-      <a href="#install">설치</a>
+      <a href="#install"><span lang="ko">설치</span><span lang="en">Install</span></a>
       <a href="https://github.com/rhkr8521/Remote-Browser">GitHub</a>
+      <button id="lang" type="button"><span lang="ko">English</span><span lang="en">한국어</span></button>
     </nav>
     <div class="split">
       <div class="copy">
-        <h1>주소만 치면 서버의 Chrome이 열립니다</h1>
-        <p>프로그램을 따로 깔지 않아도, 쓰던 브라우저에서 서버의 Chrome을 그대로 조작합니다. 유튜브도 소리와 함께 부드럽게 나옵니다.</p>
-        <div class="go"><a class="main" href="#install">apt로 설치하기</a><a href="https://github.com/rhkr8521/Remote-Browser">소스 코드 보기</a></div>
+        <h1><span lang="ko">주소만 치면 서버의 Chrome이 열립니다</span><span lang="en">Type an address, get your server's Chrome</span></h1>
+        <p><span lang="ko">프로그램을 따로 깔지 않아도, 쓰던 브라우저에서 서버의 Chrome을 그대로 조작합니다. 유튜브도 소리와 함께 부드럽게 나옵니다.</span><span lang="en">Control Chrome on your server from the browser you already use, with nothing extra to install. YouTube plays smoothly, with sound.</span></p>
+        <div class="go"><a class="main" href="#install"><span lang="ko">apt로 설치하기</span><span lang="en">Install with apt</span></a><a href="https://github.com/rhkr8521/Remote-Browser"><span lang="ko">소스 코드 보기</span><span lang="en">View source</span></a></div>
       </div>
-      <svg class="scene" viewBox="0 0 760 540" role="img" aria-label="내 브라우저 창 안에서 서버의 Chrome이 열려 영상을 재생하는 그림">
+      <svg class="scene" viewBox="0 0 760 540" role="img" aria-label="A browser window showing the server's Chrome playing a video">
         <defs>
           <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a6ea8"/><stop offset=".55" stop-color="#f2a65e"/><stop offset="1" stop-color="#ffd98a"/></linearGradient>
           <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e79a5b"/><stop offset="1" stop-color="#2b5877"/></linearGradient>
@@ -160,29 +174,29 @@ footer p { flex: 1 1 320px; }
 <section class="band" id="install">
   <div class="in install">
     <div>
-      <h2>명령 네 줄이면 준비가 끝납니다</h2>
-      <p class="lead">Ubuntu와 Debian에서 쓸 수 있습니다. x64와 arm64는 자동으로 구분하고, Docker가 없으면 함께 설치합니다.</p>
-      <p class="aside">다른 리눅스에서는 <a href="https://github.com/rhkr8521/Remote-Browser#docker로-직접-설치">Docker Compose로 설치</a>할 수 있습니다.</p>
+      <h2><span lang="ko">명령 네 줄이면 준비가 끝납니다</span><span lang="en">Four commands and you're ready</span></h2>
+      <p class="lead"><span lang="ko">Ubuntu와 Debian에서 쓸 수 있습니다. x64와 arm64는 자동으로 구분하고, Docker가 없으면 함께 설치합니다.</span><span lang="en">Works on Ubuntu and Debian. It picks x64 or arm64 for you and installs Docker if it's missing.</span></p>
+      <p class="aside"><span lang="ko">다른 리눅스에서는 <a href="https://github.com/rhkr8521/Remote-Browser#docker로-직접-설치">Docker Compose로 설치</a>할 수 있습니다.</span><span lang="en">On other Linux systems, <a href="https://github.com/rhkr8521/Remote-Browser#docker로-직접-설치">install with Docker Compose</a> (guide in Korean).</span></p>
     </div>
     <ol>
       <li>
-        <h3>저장소를 등록합니다</h3>
-        <p>처음 한 번만 하면 됩니다.</p>
+        <h3><span lang="ko">저장소를 등록합니다</span><span lang="en">Add the repository</span></h3>
+        <p><span lang="ko">처음 한 번만 하면 됩니다.</span><span lang="en">You only do this once.</span></p>
         <div class="cmd"><pre>curl -fsSL https://rhkr8521.github.io/Remote-Browser/key.gpg | sudo tee /usr/share/keyrings/remote-browser.gpg >/dev/null
 echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.github.io/Remote-Browser stable main" | sudo tee /etc/apt/sources.list.d/remote-browser.list</pre></div>
       </li>
       <li>
-        <h3>설치합니다</h3>
+        <h3><span lang="ko">설치합니다</span><span lang="en">Install it</span></h3>
         <div class="cmd"><pre>sudo apt update && sudo apt install remote-browser</pre></div>
       </li>
       <li>
-        <h3>비밀번호와 포트를 정합니다</h3>
-        <p>이미지와 Chrome을 내려받느라 몇 분 걸릴 수 있습니다.</p>
+        <h3><span lang="ko">비밀번호와 포트를 정합니다</span><span lang="en">Choose a password and port</span></h3>
+        <p><span lang="ko">이미지와 Chrome을 내려받느라 몇 분 걸릴 수 있습니다.</span><span lang="en">Downloading the image and Chrome can take a few minutes. The setup prompts are in Korean: it asks for the port, then the password twice.</span></p>
         <div class="cmd"><pre>sudo remote-browser setup</pre></div>
       </li>
       <li>
-        <h3>표시된 주소로 접속합니다</h3>
-        <p>다른 PC의 브라우저에 주소를 넣고 로그인하면 Chrome이 바로 나옵니다.</p>
+        <h3><span lang="ko">표시된 주소로 접속합니다</span><span lang="en">Open the address it shows</span></h3>
+        <p><span lang="ko">다른 PC의 브라우저에 주소를 넣고 로그인하면 Chrome이 바로 나옵니다.</span><span lang="en">Enter it in a browser on any other computer, log in, and Chrome appears.</span></p>
       </li>
     </ol>
   </div>
@@ -190,17 +204,17 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
 
 <section class="band soft">
   <div class="in">
-    <h2>영상이 끊기지 않는 데 집중했습니다</h2>
+    <h2><span lang="ko">영상이 끊기지 않는 데 집중했습니다</span><span lang="en">Built to keep video smooth</span></h2>
     <div class="facts">
-      <div><b>60fps</b><p>1080p 화면과 스테레오 소리를 WebRTC로 보냅니다. 서버가 느리면 해상도와 프레임을 알아서 낮춥니다.</p></div>
-      <div><b>포트 1개</b><p>8080번을 TCP와 UDP로 열면 됩니다. UDP가 막힌 곳에서는 TCP로 자동 전환합니다.</p></div>
-      <div><b>x64, arm64</b><p>버전을 낼 때마다 두 종류의 실제 서버에서 설치와 로그인을 시험합니다.</p></div>
+      <div><b>60fps</b><p><span lang="ko">1080p 화면과 스테레오 소리를 WebRTC로 보냅니다. 서버가 느리면 해상도와 프레임을 알아서 낮춥니다.</span><span lang="en">1080p video and stereo sound over WebRTC. If the server is slow, resolution and frame rate drop automatically.</span></p></div>
+      <div><b><span lang="ko">포트 1개</span><span lang="en">1 port</span></b><p><span lang="ko">8080번을 TCP와 UDP로 열면 됩니다. UDP가 막힌 곳에서는 TCP로 자동 전환합니다.</span><span lang="en">Open 8080 for TCP and UDP. Where UDP is blocked, it switches to TCP.</span></p></div>
+      <div><b>x64, arm64</b><p><span lang="ko">버전을 낼 때마다 두 종류의 실제 서버에서 설치와 로그인을 시험합니다.</span><span lang="en">Every release is installed and logged in to on real servers of both kinds.</span></p></div>
     </div>
     <div class="more">
-      <div><h3>로그인</h3><p>로그인 전에는 화면과 입력을 모두 서버에서 막습니다. 필요 없으면 설정에서 끌 수 있습니다.</p></div>
-      <div><h3>한글 입력</h3><p>쓰던 입력기로 조합하고, 완성된 글자를 서버로 보냅니다.</p></div>
-      <div><h3>복사와 붙여넣기</h3><p>내 컴퓨터와 서버의 Chrome 사이에서 텍스트를 양방향으로 옮깁니다.</p></div>
-      <div><h3>회선에 맞춘 화질</h3><p>인터넷이 느려지면 화질을 낮춰 재생을 이어 가고, 회복되면 되돌립니다.</p></div>
+      <div><h3><span lang="ko">로그인</span><span lang="en">Login</span></h3><p><span lang="ko">로그인 전에는 화면과 입력을 모두 서버에서 막습니다. 필요 없으면 설정에서 끌 수 있습니다.</span><span lang="en">The server blocks both picture and input until you log in. You can turn login off in the settings.</span></p></div>
+      <div><h3><span lang="ko">한글 입력</span><span lang="en">Korean and other input methods</span></h3><p><span lang="ko">쓰던 입력기로 조합하고, 완성된 글자를 서버로 보냅니다.</span><span lang="en">Compose text with your own input method; finished characters are sent to the server.</span></p></div>
+      <div><h3><span lang="ko">복사와 붙여넣기</span><span lang="en">Copy and paste</span></h3><p><span lang="ko">내 컴퓨터와 서버의 Chrome 사이에서 텍스트를 양방향으로 옮깁니다.</span><span lang="en">Move text both ways between your computer and the server's Chrome.</span></p></div>
+      <div><h3><span lang="ko">회선에 맞춘 화질</span><span lang="en">Quality that follows your connection</span></h3><p><span lang="ko">인터넷이 느려지면 화질을 낮춰 재생을 이어 가고, 회복되면 되돌립니다.</span><span lang="en">When the network slows down, quality drops to keep playing, then recovers.</span></p></div>
     </div>
   </div>
 </section>
@@ -208,21 +222,21 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
 <section class="band">
   <div class="in two">
     <div>
-      <h2>자주 쓰는 명령</h2>
+      <h2><span lang="ko">자주 쓰는 명령</span><span lang="en">Everyday commands</span></h2>
       <dl>
-        <div><dt>sudo remote-browser status</dt><dd>상태와 접속 주소 보기</dd></div>
-        <div><dt>sudo remote-browser restart</dt><dd>다시 시작하고 Chrome을 최신으로 업데이트</dd></div>
-        <div><dt>sudo remote-browser password</dt><dd>비밀번호 바꾸기</dd></div>
-        <div><dt>sudo remote-browser config</dt><dd>설정 편집</dd></div>
-        <div><dt>sudo remote-browser logs</dt><dd>로그 보기</dd></div>
+        <div><dt>sudo remote-browser status</dt><dd><span lang="ko">상태와 접속 주소 보기</span><span lang="en">Show status and address</span></dd></div>
+        <div><dt>sudo remote-browser restart</dt><dd><span lang="ko">다시 시작하고 Chrome을 최신으로 업데이트</span><span lang="en">Restart and update Chrome</span></dd></div>
+        <div><dt>sudo remote-browser password</dt><dd><span lang="ko">비밀번호 바꾸기</span><span lang="en">Change the password</span></dd></div>
+        <div><dt>sudo remote-browser config</dt><dd><span lang="ko">설정 편집</span><span lang="en">Edit settings</span></dd></div>
+        <div><dt>sudo remote-browser logs</dt><dd><span lang="ko">로그 보기</span><span lang="en">Show logs</span></dd></div>
       </dl>
     </div>
     <div>
-      <h2>쓰기 전에 확인하세요</h2>
+      <h2><span lang="ko">쓰기 전에 확인하세요</span><span lang="en">Before you use it</span></h2>
       <ul>
-        <li><b>인터넷에 공개한다면 HTTPS로 접속하세요.</b> 같은 포트에서 바로 됩니다. 기본 인증서는 자체 서명이라 처음에 경고가 나옵니다.</li>
-        <li><b>여러 명이 접속하면 같은 화면을 함께 씁니다.</b> 사용자별로 나뉘지 않습니다.</li>
-        <li><b>비밀번호는 믿는 사람에게만 알려 주세요.</b> 로그인한 사람은 서버가 접근할 수 있는 내부망도 볼 수 있습니다.</li>
+        <li><span lang="ko"><b>인터넷에 공개한다면 HTTPS로 접속하세요.</b> 같은 포트에서 바로 됩니다. 기본 인증서는 자체 서명이라 처음에 경고가 나옵니다.</span><span lang="en"><b>Use HTTPS if it's on the internet.</b> It works on the same port. The default certificate is self-signed, so your browser warns you at first.</span></li>
+        <li><span lang="ko"><b>여러 명이 접속하면 같은 화면을 함께 씁니다.</b> 사용자별로 나뉘지 않습니다.</span><span lang="en"><b>Everyone shares one screen.</b> There are no separate sessions per person.</span></li>
+        <li><span lang="ko"><b>비밀번호는 믿는 사람에게만 알려 주세요.</b> 로그인한 사람은 서버가 접근할 수 있는 내부망도 볼 수 있습니다.</span><span lang="en"><b>Give the password only to people you trust.</b> Anyone logged in can also reach the internal network the server can reach.</span></li>
       </ul>
     </div>
   </div>
@@ -231,28 +245,34 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
 
 <footer>
   <div class="in">
-    <p>Chrome은 설치할 때 Google 공식 저장소에서 받습니다. Google Chrome은 Google LLC의 상표이며, 이 프로젝트는 Google과 관련이 없습니다.</p>
-    <a href="https://github.com/rhkr8521/Remote-Browser/releases">버전 기록</a>
-    <a href="https://github.com/rhkr8521/Remote-Browser/issues">문제 신고</a>
+    <p><span lang="ko">Chrome은 설치할 때 Google 공식 저장소에서 받습니다. Google Chrome은 Google LLC의 상표이며, 이 프로젝트는 Google과 관련이 없습니다.</span><span lang="en">Chrome is downloaded from Google's official repository during setup. Google Chrome is a trademark of Google LLC; this project is not affiliated with Google.</span></p>
+    <a href="https://github.com/rhkr8521/Remote-Browser/releases"><span lang="ko">버전 기록</span><span lang="en">Releases</span></a>
+    <a href="https://github.com/rhkr8521/Remote-Browser/issues"><span lang="ko">문제 신고</span><span lang="en">Report a problem</span></a>
   </div>
 </footer>
 
 <script>
+document.getElementById('lang').onclick = () => {
+  const root = document.documentElement;
+  root.lang = root.lang === 'ko' ? 'en' : 'ko';
+  try { localStorage.setItem('lang', root.lang); } catch {}
+};
+const say = (ko, en) => `<span lang="ko">${ko}</span><span lang="en">${en}</span>`;
 for (const box of document.querySelectorAll('.cmd')) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.textContent = '복사';
+  b.innerHTML = say('복사', 'Copy');
   b.setAttribute('aria-live', 'polite');
   b.onclick = async () => {
     const pre = box.querySelector('pre');
     try {
       await navigator.clipboard.writeText(pre.textContent);
-      b.textContent = '복사됨';
+      b.innerHTML = say('복사됨', 'Copied');
     } catch {
       getSelection().selectAllChildren(pre);
-      b.textContent = '선택됨';
+      b.innerHTML = say('선택됨', 'Selected');
     }
-    setTimeout(() => { b.textContent = '복사'; }, 1600);
+    setTimeout(() => { b.innerHTML = say('복사', 'Copy'); }, 1600);
   };
   box.append(b);
 }

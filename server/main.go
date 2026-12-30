@@ -32,7 +32,12 @@ type Server struct {
 	mu      sync.Mutex
 	clients map[*Client]struct{}
 	cursor  *cursorMsg
-	resize  sync.Mutex
+	drawn   drawCounter
+	health  Monitor
+
+	resize       sync.Mutex // 아래 값과 화면 크기를 지킨다
+	limit        *limiter
+	wantW, wantH int
 }
 
 type Client struct {
@@ -95,7 +100,7 @@ func main() {
 
 	profile := chooseEncoder(cfg.Encoder, cfg.FPS)
 	log.Printf("영상: %s, %d fps", profile.Enc.Name, profile.FPS)
-	desktop, err := startDesktop(cfg)
+	desktop, err := startDesktop(cfg, profile.FPS)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -108,12 +113,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, input: input, clients: map[*Client]struct{}{}}
+	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, input: input, clients: map[*Client]struct{}{}, limit: newLimiter(profile)}
 	s.auth.onLogout = s.kick
-	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }); err != nil {
+	if err := watchX(s.onCursor, func(t string) { s.broadcast(map[string]any{"t": "clip", "s": t}) }, s.drawn.tick); err != nil {
 		log.Fatalf("X 이벤트 오류: %v", err)
 	}
 	stream.start()
+	go s.monitor()
 	desktop.startChrome()
 
 	httpSrv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(quiet{}, "", 0)}
@@ -263,6 +269,11 @@ func (c *Client) handle(m *message) {
 			c.peer.close()
 			c.peer = nil
 		}
+		if s.stream.idle() { // 혼자 새로 접속했으면 예전에 낮춘 화질을 잊고 다시 판단한다
+			s.resize.Lock()
+			s.limit = newLimiter(s.stream.profile)
+			s.resize.Unlock()
+		}
 		s.setSize(m.W, m.H)
 		p, sdp, err := s.stream.connect(m.SDP, s.hostIPs(m.Host), func() {})
 		if err != nil {
@@ -309,7 +320,7 @@ func (c *Client) handle(m *message) {
 		c.releaseAll()
 	case "stat":
 		if c.peer != nil {
-			c.push(map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": s.stream.profile.Enc.Name})
+			c.push(s.stat())
 		}
 	}
 }
@@ -320,12 +331,33 @@ func (s *Server) setSize(w, h int) {
 	}
 	s.resize.Lock()
 	defer s.resize.Unlock()
-	w, h = fitSize(w, h, s.stream.profile.MaxPixels)
-	if w == s.desktop.w && h == s.desktop.h {
+	s.wantW, s.wantH = w, h
+	s.applySize()
+}
+
+// applySize는 요청한 크기를 현재 한도에 맞춰 적용한다. resize를 잡고 불러야 한다.
+func (s *Server) applySize() {
+	w, h := fitSize(s.wantW, s.wantH, s.limit.pixels)
+	hz := s.limit.fps
+	if w == s.desktop.w && h == s.desktop.h && hz == s.desktop.hz {
 		return
 	}
-	s.stream.pauseCapture(func() { s.desktop.resize(w, h) })
+	s.stream.pauseCapture(func() {
+		if s.desktop.resize(w, h, hz) {
+			s.stream.fps.Store(int32(hz))
+		}
+	})
 	s.stream.needKey.Store(true)
+}
+
+// stat은 디버그 화면에 보여 줄 서버 쪽 정보다.
+func (s *Server) stat() map[string]any {
+	h, enc := s.health.get(), s.stream.profile.Enc
+	s.resize.Lock()
+	hz, limited := s.desktop.hz, s.desktop.hz < s.cfg.FPS || s.desktop.w < min(maxW, s.wantW)&^1
+	s.resize.Unlock()
+	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware,
+		"captured": h.Captured, "drawn": h.Drawn, "hz": hz, "cpu": h.CPU, "chromeGPU": h.ChromeGPU, "limited": limited}
 }
 
 // hostIPs는 사용자가 주소창에 친 이름을 IP로 바꾼다.
