@@ -101,6 +101,44 @@ nvidia_card() {
 nvidia_driver() { [ -e /proc/driver/nvidia/version ] || [ -e /dev/nvidiactl ]; }
 nvidia_runtime() { docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; }
 
+# NVIDIA로 컨테이너가 실제로 시작되는지 확인한다. 되면 NV에 옵션을, 안 되면 NV_ERR에
+# Docker의 오류를, NV_WHY에 원인을 담는다.
+# --gpus는 도구를 설치한 뒤 Docker를 재시작해야 되고, --runtime은 바로 된다.
+check_nvidia() {
+  local try err
+  NV="" NV_ERR="" NV_WHY=""
+  for try in "--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all" "--gpus all"; do
+    # shellcheck disable=SC2086
+    if err=$(timeout 60 docker run --rm $try --entrypoint true "$(image)" 2>&1); then NV=$try NV_ERR=""; break; fi
+    # 등록되지 않은 방식이라는 오류보다 드라이버 오류가 원인을 더 잘 알려 준다.
+    if [ -z "$NV_ERR" ] || grep -qi 'invalid runtime' <<<"$NV_ERR"; then NV_ERR=$err; fi
+  done
+  if [ -d /proc/driver/nvidia/gpus ] && [ -z "$(ls -A /proc/driver/nvidia/gpus)" ]; then
+    NV="" NV_WHY=nvidia-unsupported
+  elif [ -z "$NV" ]; then
+    case "${NV_ERR,,}" in
+      *version*mismatch* | *version_mismatch*) NV_WHY=nvidia-reboot ;;
+      *library_not_found* | *libnvidia-ml* | *driver_not_loaded* | *"driver not loaded"*) NV_WHY=nvidia-driver ;;
+      *"unknown or invalid runtime"* | *"could not select device driver"* | *"executable file not found"*) NV_WHY=nvidia-toolkit ;;
+      *) NV_WHY=nvidia-error ;;
+    esac
+  fi
+  [ -n "$NV" ]
+}
+
+explain_nvidia() {
+  echo "NVIDIA 그래픽카드를 Docker에서 쓸 수 없습니다."
+  case "$NV_WHY" in
+    nvidia-reboot) echo "원인: 드라이버가 업데이트된 뒤 재부팅하지 않아 버전이 맞지 않습니다. 서버를 재부팅하세요." ;;
+    nvidia-driver) echo "원인: 드라이버의 프로그램 부분(libnvidia-ml)이 없거나 드라이버가 켜지지 않았습니다. nvidia-smi가 되는지 확인하고, 안 되면 드라이버를 다시 설치한 뒤 재부팅하세요." ;;
+    nvidia-unsupported) echo "원인: 드라이버가 이 카드를 인식하지 못합니다. GTX 10 시리즈와 그 이전 카드는 580 이하 버전의 드라이버가 필요합니다." ;;
+    nvidia-toolkit) echo "원인: Docker에 NVIDIA 도구가 연결되지 않았습니다. 실행하세요: sudo remote-browser nvidia" ;;
+  esac
+  if [ -n "$NV_ERR" ]; then echo "Docker 오류: $(grep -v -e '^$' -e "docker run --help" <<<"$NV_ERR" | tail -n 3)"; fi
+  if ! command -v nvidia-smi >/dev/null; then echo "nvidia-smi: 설치되어 있지 않음"
+  else echo "nvidia-smi: $(timeout 20 nvidia-smi -L 2>&1 | head -n 3)"; fi
+}
+
 install_nvidia() {
   local key=/usr/share/keyrings/nvidia-container-toolkit.asc url=https://nvidia.github.io/libnvidia-container
   if ! command -v nvidia-ctk >/dev/null; then
@@ -143,7 +181,12 @@ cmd_nvidia() {
   nvidia_card || die "NVIDIA 그래픽카드를 찾지 못했습니다."
   nvidia_driver || die "NVIDIA 드라이버가 없습니다. 드라이버를 설치하고 재부팅한 뒤 다시 실행하세요."
   install_nvidia || die "설치하지 못했습니다."
-  echo "NVIDIA 도구가 준비되었습니다."
+  cmd_pull
+  if ! check_nvidia; then
+    explain_nvidia >&2
+    exit 1
+  fi
+  echo "NVIDIA 그래픽카드를 Docker에서 쓸 수 있습니다."
   if systemctl is-active --quiet "$SERVICE"; then
     systemctl restart --no-block "$SERVICE"
     sleep 1
@@ -235,18 +278,12 @@ cmd_run() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   if [ "$(get GPU auto)" != off ] && nvidia_driver; then
     # 도구가 없거나 드라이버와 맞지 않으면 컨테이너가 아예 시작되지 않으므로 먼저 확인한다.
-    # --gpus는 도구를 설치한 뒤 Docker를 재시작해야 되고, --runtime은 바로 된다.
-    local try nv=""
-    for try in "--gpus all" "--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all"; do
-      # shellcheck disable=SC2086
-      if timeout 60 docker run --rm $try --entrypoint true "$(image)" >/dev/null 2>&1; then nv=$try; break; fi
-    done
-    if [ -n "$nv" ]; then
+    if check_nvidia; then
       # shellcheck disable=SC2206
-      args+=($nv -e NVIDIA_DRIVER_CAPABILITIES=all)
+      args+=($NV -e NVIDIA_DRIVER_CAPABILITIES=all)
     else
-      echo "NVIDIA GPU가 있지만 Docker에서 쓸 수 없습니다. 필요한 도구를 설치하세요: sudo remote-browser nvidia"
-      args+=(-e GPU_NOTE=nvidia-toolkit)
+      explain_nvidia
+      args+=(-e "GPU_NOTE=$NV_WHY")
     fi
   fi
   exec docker run "${args[@]}" "$(image)"

@@ -8,7 +8,7 @@ const T = ko ? {
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
     drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본',
-    note: { none: 'GPU를 찾지 못함', unsupported: '이 GPU로는 인코딩할 수 없음', 'nvidia-toolkit': 'NVIDIA를 쓰려면 서버에서 sudo remote-browser nvidia 실행', slow: (n) => `GPU가 1080p ${n} fps로 느려서 CPU 사용` },
+    note: { none: 'GPU를 찾지 못함', unsupported: '이 GPU로는 인코딩할 수 없음', 'nvidia-toolkit': 'NVIDIA를 쓰려면 서버에서 sudo remote-browser nvidia 실행', 'nvidia-reboot': 'NVIDIA를 쓰려면 서버 재부팅 필요', 'nvidia-driver': 'NVIDIA 드라이버를 읽지 못함', 'nvidia-unsupported': 'NVIDIA 드라이버가 이 카드를 지원하지 않음', 'nvidia-error': 'NVIDIA 연결 실패, 서버에서 sudo remote-browser nvidia로 원인 확인', slow: (n) => `GPU가 1080p ${n} fps로 느려서 CPU 사용` },
     gfxNote: { off: '서버에서 sudo remote-browser gpu on으로 켤 수 있음', nodevice: '쓸 수 있는 Intel/AMD GPU가 없음', failed: 'GPU로 그리지 못해 CPU로 전환됨' },
     limited: '서버 속도에 맞춰 영상 해상도나 프레임을 낮춤', full: '없음',
   },
@@ -20,7 +20,7 @@ const T = ko ? {
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
     drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original',
-    note: { none: 'no GPU found', unsupported: 'this GPU cannot encode', 'nvidia-toolkit': 'to use NVIDIA, run sudo remote-browser nvidia on the server', slow: (n) => `GPU too slow: ${n} fps at 1080p` },
+    note: { none: 'no GPU found', unsupported: 'this GPU cannot encode', 'nvidia-toolkit': 'to use NVIDIA, run sudo remote-browser nvidia on the server', 'nvidia-reboot': 'reboot the server to use NVIDIA', 'nvidia-driver': 'cannot read the NVIDIA driver', 'nvidia-unsupported': 'the NVIDIA driver does not support this card', 'nvidia-error': 'NVIDIA failed, run sudo remote-browser nvidia on the server to see why', slow: (n) => `GPU too slow: ${n} fps at 1080p` },
     gfxNote: { off: 'enable on the server with sudo remote-browser gpu on', nodevice: 'no usable Intel/AMD GPU', failed: 'GPU drawing failed, switched to CPU' },
     limited: 'Video resolution or frame rate lowered to match server speed', full: 'None',
   },
