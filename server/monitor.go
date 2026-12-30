@@ -38,13 +38,34 @@ func (d *drawCounter) tick(now time.Time) {
 	d.last = now
 }
 
-// firstWait초 동안 안정적이면 한 단계 올려 본다. 올리자마자 다시 버거워지면 기다리는
-// 시간을 두 배로 늘려, 영상을 보는 중에 오르내리기를 반복하지 않게 한다.
+// firstWait초 동안 안정적이면 낮춘 것 하나를 올려 본다. 올리자마자 다시 버거워지면
+// 되돌리고 그 항목만 40초, 120초로 더 오래 쉬게 해, 오르내리기를 반복하지 않게 한다.
 const firstWait = 10
 
 type limits struct {
 	pixels, fps int
 	fast        bool // 화질보다 속도를 우선하는 인코더 설정
+}
+
+// 따로따로 회복하는 항목. 이 순서로 올려 본다.
+const (
+	knobFPS = iota
+	knobPixels
+	knobFast
+	knobs
+)
+
+// 계속 실패해도 이 시간(초)마다는 다시 올려 본다.
+const maxWait = 120
+
+// 처음 올려 보는 비율. 해상도는 한 번에 올리면 실패하기 쉬워 절반씩 올린다.
+var firstPart = [knobs]float64{1, 0.5, 1}
+
+type knob struct {
+	age   int     // 마지막으로 바꾼 뒤 지난 시간(초)
+	fails int     // 연달아 실패한 횟수 (최대 2)
+	up    bool    // 마지막으로 바꾼 것이 올린 것인지
+	part  float64 // 원래 값까지 남은 차이 중 한 번에 올려 볼 비율. 실패하면 절반이 된다
 }
 
 // limiter는 서버가 버거울 때 인코더 설정, 해상도, 프레임 순서로 낮춘다.
@@ -53,16 +74,24 @@ type limits struct {
 // 시작할 때 잰 속도는 Chrome이 쉬고 있을 때의 값이라 실제 부하를 보고 다시 맞춰야 한다.
 type limiter struct {
 	limits
+	base, before  limits // 원래 값, 올려 보기 직전 값
 	hasFast, full bool
-	prev          []limits
 	slow, hot, ok int // 각 상태가 이어진 시간(초)
-	wait          int // 다시 올려 보기까지 기다릴 시간(초)
-	trial         int // 올려 본 뒤로 지난 시간(초). 올려 본 적이 없으면 크다
+	knob          [knobs]knob
+	trial         int // 올려 보는 중인 항목. 없으면 -1
+	since         int // 올려 본 뒤로 지난 시간(초)
 }
 
 func newLimiter(p VideoProfile, full bool) *limiter {
-	return &limiter{full: full, limits: limits{pixels: p.MaxPixels, fps: p.FPS}, hasFast: p.Fast != nil, wait: firstWait, trial: 1 << 20}
+	l := &limiter{full: full, limits: limits{pixels: p.MaxPixels, fps: p.FPS}, hasFast: p.Fast != nil, trial: -1}
+	l.base = l.limits
+	for i := range l.knob {
+		l.knob[i].part = firstPart[i]
+	}
+	return l
 }
+
+func (l *limiter) settle() { l.slow, l.hot, l.ok = 0, 0, 0 }
 
 // step은 1초마다 부른다. 한도를 바꿨으면 true다. stuck은 전체 화면에서 Chrome의
 // 그리기 스레드가 코어 하나를 다 쓰고 있다는 뜻이다.
@@ -77,47 +106,83 @@ func (l *limiter) step(pixels, captured, drawn, cpu int, stuck bool) bool {
 	behind := captured*100 < l.fps*85 || (stuck && drawn*100 < l.fps*85)
 	count(&l.slow, behind)
 	count(&l.hot, cpu >= 95)
-	count(&l.ok, !behind && cpu < 80)
-	if l.ok > 0 && drawn < 10 && cpu < 50 {
-		l.ok += 3 // 멈춘 화면은 부담이 없으니 더 빨리 선명하게 되돌린다
+	count(&l.ok, !behind && cpu < 90)
+	for i := range l.knob {
+		l.knob[i].age++
 	}
-	l.trial++
+	if l.since++; l.trial >= 0 && l.since >= firstWait {
+		l.knob[l.trial].fails /= 2 // 올린 값을 감당한다
+		l.trial = -1
+	}
 
-	next := l.limits
+	changed := false
 	switch {
+	case l.trial >= 0 && (l.slow >= 3 || l.hot >= 8):
+		k := &l.knob[l.trial]
+		k.age, k.up, k.fails, k.part = 0, false, min(2, k.fails+1), max(0.25, k.part/2)
+		l.limits, l.trial, changed = l.before, -1, true
 	case l.slow >= 4 || l.hot >= 10:
-		switch {
-		case l.hasFast && !l.fast && !stuck:
-			next.fast = true
-		case pixels > softPixels && (l.full || drawn*100 >= l.fps*75):
-			next.pixels = max(softPixels, pixels*7/10)
-		case l.fps > 30:
-			// 낼 수 있는 만큼만 낮춘다 (5fps 단위).
-			next.fps = max(30, min(l.fps-5, (min(captured, drawn)+2)/5*5))
-		case pixels > hdPixels:
-			next.pixels = max(hdPixels, pixels*7/10)
-		default:
-			return false
-		}
-		l.prev = append(l.prev, l.limits)
-		switch {
-		case l.trial > 15:
-			l.wait = firstWait
-		case next.fps < l.fps:
-			l.wait = min(l.wait*2, 120)
-		default: // 해상도를 올려 보는 것은 눈에 띄므로 더 드물게 한다
-			l.wait = min(l.wait*2, 600)
-		}
-	case l.ok >= l.wait && len(l.prev) > 0:
-		next = l.prev[len(l.prev)-1]
-		l.prev = l.prev[:len(l.prev)-1]
-		l.trial = 0
+		changed = l.lower(pixels, min(captured, drawn), drawn, stuck)
+	case l.trial < 0 && l.ok >= firstWait:
+		changed = l.raise()
+	}
+	if changed {
+		l.settle()
+	}
+	return changed
+}
+
+func (l *limiter) lower(pixels, reach, drawn int, stuck bool) bool {
+	which := knobPixels
+	switch {
+	case l.hasFast && !l.fast && !stuck:
+		which, l.fast = knobFast, true
+	case pixels > softPixels && (l.full || drawn*100 >= l.fps*75):
+		l.pixels = max(softPixels, pixels*7/10)
+	case l.fps > 30:
+		// 낼 수 있는 만큼만 낮춘다 (5fps 단위).
+		which, l.fps = knobFPS, max(30, min(l.fps-5, (reach+2)/5*5))
+	case pixels > hdPixels:
+		l.pixels = max(hdPixels, pixels*7/10)
 	default:
 		return false
 	}
-	l.limits = next
-	l.slow, l.hot, l.ok = 0, 0, 0
+	k := &l.knob[which]
+	if k.up && k.age < 60 { // 올린 지 얼마 안 돼 다시 내려왔으면 실패로 친다
+		k.fails = min(2, k.fails+1)
+	} else if k.age >= 60 {
+		k.fails, k.part = 0, firstPart[which]
+	}
+	k.age, k.up = 0, false
 	return true
+}
+
+func (l *limiter) raise() bool {
+	for i := range l.knob {
+		k := &l.knob[i]
+		next := l.limits
+		if k.age < min(maxWait, firstWait<<(2*k.fails)) {
+			continue
+		}
+		if k.age >= maxWait {
+			k.part = firstPart[i]
+		}
+		switch i {
+		case knobFPS:
+			next.fps = min(l.base.fps, l.fps+max(5, int(float64(l.base.fps-l.fps)*k.part)/5*5))
+		case knobPixels:
+			next.pixels = min(l.base.pixels, l.pixels+max(l.pixels/6, int(float64(l.base.pixels-l.pixels)*k.part)))
+		case knobFast:
+			next.fast = false
+		}
+		if next == l.limits {
+			continue
+		}
+		k.age, k.up = 0, true
+		l.before, l.limits, l.trial, l.since = l.limits, next, i, 0
+		return true
+	}
+	return false
 }
 
 // cpuTimes는 /proc/stat 첫 줄에서 일한 시간과 전체 시간을 읽는다.
@@ -192,12 +257,12 @@ func (s *Server) shrink(on bool) {
 	if s.shrunk == on {
 		return
 	}
-	s.shrunk = on
+	s.shrunk, s.still = on, false
 	s.limit = s.limiters[0]
 	if on {
 		s.limit = s.limiters[1]
 	}
-	s.limit.slow, s.limit.hot, s.limit.ok = 0, 0, 0
+	s.limit.settle()
 	s.applySize()
 }
 
@@ -229,6 +294,7 @@ func (m *Monitor) get() Health { m.mu.Lock(); defer m.mu.Unlock(); return m.heal
 func (s *Server) monitor() {
 	var busy, total uint64
 	var frames, draws, skips int64
+	quiet, moving := 0, 0 // 화면이 멈춰 있던 시간, 다시 움직인 시간(초)
 	seen, gpu, proc, ticks := 0, false, "", map[string]int{}
 	for range time.Tick(time.Second) {
 		b, _ := os.ReadFile("/proc/stat")
@@ -262,6 +328,26 @@ func (s *Server) monitor() {
 		s.resize.Lock()
 		if s.fullscreen && !s.shrunk && h.Drawn >= 20 { // 전체 화면으로 영상을 재생하는 중
 			s.shrink(true)
+			s.resize.Unlock()
+			continue
+		}
+		if h.Drawn < 5 {
+			quiet++
+		} else {
+			quiet = 0
+		}
+		if h.Drawn >= 15 {
+			moving++
+		} else {
+			moving = 0
+		}
+		if s.still && moving >= 2 || !s.still && quiet >= 3 && !s.shrunk {
+			s.still = !s.still
+			s.limit.settle()
+			s.applySize()
+		}
+		if s.still {
+			skipSame(true)
 			s.resize.Unlock()
 			continue
 		}

@@ -182,30 +182,49 @@ func TestLimiterMatchesReachableFPS(t *testing.T) {
 }
 
 func TestLimiterRecovers(t *testing.T) {
-	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1280 * 720}, false)
-	run := func(sec, can int) (n int) { // can은 서버가 낼 수 있는 프레임이다
+	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 2560 * 1440, Fast: &Encoder{}}, false)
+	base := l.limits
+	// can은 서버가 1초에 처리할 수 있는 양(만 화소)이다. 고화질 설정은 1.3배가 든다.
+	run := func(sec, can int) (n int) {
 		for range sec {
-			f := min(can, l.fps)
-			if l.step(l.pixels, f, f, 60, false) {
+			cost := float64(l.pixels) / 1e4
+			if !l.fast {
+				cost *= 1.3
+			}
+			if l.step(l.pixels, min(l.fps, int(float64(can)/cost)), l.fps, 60, false) {
 				n++
 			}
 		}
 		return n
 	}
-	run(4, 45)
-	if l.fps != 45 {
-		t.Fatalf("낼 수 있는 45fps로 맞춰야 한다: %+v", l.limits)
+	run(60, 7000)
+	if !l.fast || l.pixels == base.pixels {
+		t.Fatalf("버거우면 낮춰야 한다: %+v", l.limits)
 	}
-	if run(12, 60); l.fps != 60 {
-		t.Fatalf("여유가 생기면 10초쯤 뒤 60fps로 돌아와야 한다: %+v", l.limits)
+	if run(90, 40000); l.limits != base {
+		t.Fatalf("여유가 생기면 프레임, 해상도, 인코더가 모두 돌아와야 한다: %+v", l.limits)
 	}
-	run(20, 60)
-	if n := run(600, 45); n > 16 {
+	run(120, 15000)
+	if n := run(1200, 15000); n > 40 {
 		t.Fatalf("계속 버거우면 오르내리기를 반복하지 않아야 한다: %d번", n)
 	}
-	run(121, 60)
-	if l.fps != 60 {
-		t.Fatalf("오래 버거웠어도 2분 안에 돌아와야 한다: %+v", l.limits)
+	if l.pixels <= softPixels {
+		t.Fatalf("원래 해상도가 버거우면 중간 해상도를 찾아야 한다: %+v", l.limits)
+	}
+	if run(400, 40000); l.limits != base {
+		t.Fatalf("오래 버거웠어도 결국 돌아와야 한다: %+v", l.limits)
+	}
+}
+
+func TestLimiterRaisesSeparately(t *testing.T) {
+	l := newLimiter(VideoProfile{FPS: 60, MaxPixels: 1920 * 1080, Fast: &Encoder{}}, false)
+	l.limits = limits{pixels: softPixels, fps: 45, fast: true}
+	for range 120 { // Chrome이 45fps 넘게는 못 그려도 해상도와 인코더 화질은 돌아와야 한다
+		f := min(l.fps, 45)
+		l.step(l.pixels, f, f, 60, false)
+	}
+	if l.pixels != 1920*1080 || l.fast {
+		t.Fatalf("프레임이 막혀도 화질은 회복해야 한다: %+v", l.limits)
 	}
 }
 

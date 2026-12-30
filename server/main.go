@@ -39,6 +39,7 @@ type Server struct {
 	limit              *limiter
 	limiters           [2]*limiter // 창 모드, 전체 화면
 	fullscreen, shrunk bool        // 전체 화면인지, 그래서 Chrome도 줄였는지
+	still              bool        // 화면이 멈춰 있어 원래 해상도로 보내는 중
 	wantW, wantH       int         // 사용자의 창 크기
 	outW, outH         int         // 보내는 영상 크기
 	outFast            bool
@@ -350,9 +351,13 @@ func (s *Server) applySize() {
 	if s.shrunk {
 		w, h = fitSize(w, h, s.limit.pixels)
 	}
-	ow, oh := fitSize(w, h, s.limit.pixels)
+	pixels, fast := s.limit.pixels, s.limit.fast
+	if s.still { // 멈춘 화면은 부담이 없으므로 원래 해상도로 선명하게 보낸다
+		pixels, fast = maxW*maxH, false
+	}
+	ow, oh := fitSize(w, h, pixels)
 	hz := s.limit.fps
-	if w == d.w && h == d.h && hz == d.hz && ow == s.outW && oh == s.outH && s.limit.fast == s.outFast {
+	if w == d.w && h == d.h && hz == d.hz && ow == s.outW && oh == s.outH && fast == s.outFast {
 		return
 	}
 	s.stream.pauseCapture(func() {
@@ -360,8 +365,8 @@ func (s *Server) applySize() {
 		if d.resize(w, h, hz) && moved {
 			time.Sleep(150 * time.Millisecond) // Chrome이 새 크기로 그리기 전의 빈 화면을 보내지 않는다
 		}
-		s.outW, s.outH = fitSize(d.w, d.h, s.limit.pixels)
-		s.outFast = s.limit.fast
+		s.outW, s.outH = fitSize(d.w, d.h, pixels)
+		s.outFast = fast
 		s.stream.setOutput(s.outW, s.outH, d.hz, s.outFast)
 	})
 	s.stream.needKey.Store(true)
