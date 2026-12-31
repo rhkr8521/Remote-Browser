@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"log"
 	"maps"
 	"slices"
@@ -259,7 +260,7 @@ func (sc *Screen) gather() {
 
 // tendWindows는 창이 화면을 채우지 않는 앱의 창을 돌본다. 새 창은 화면 안의 맨 앞에 두고, 끌어올 수 없을 만큼
 // 밖으로 나간 창은 되돌린다. 사용자가 옮긴 창은 그 밖에는 건드리지 않는다. 숨은 창이 생기면 "hidden", 새 메시지 알림이 뜨면 "alert"로 on을 부른다.
-func (sc *Screen) tendWindows(on func(what string)) error {
+func (sc *Screen) tendWindows(on func(what string, pic []byte)) error {
 	m, err := openWM(sc.display)
 	if err != nil {
 		return err
@@ -306,14 +307,14 @@ func (sc *Screen) tendWindows(on func(what string)) error {
 			}
 			known = now
 			if newlyHidden(m.windows(), covered, w*h) {
-				on("hidden")
+				on("hidden", nil)
 			}
 			small := m.shown("kakaotalk.exe")
 			for _, r := range alerts.miss(small, sc.focus.resting(), w, h, sc.scale()) {
 				log.Printf(tr("카카오톡: 새 메시지 알림으로 치지 않은 창 (크기 %dx%d, 위치 %d,%d, 화면 %dx%d)", "KakaoTalk: window not treated as a message alert (size %dx%d, position %d,%d, screen %dx%d)"), r.w, r.h, r.x, r.y, w, h)
 			}
-			if alerts.check(time.Now(), small, w, h, sc.scale()) {
-				on("alert")
+			if found, pic := alerts.check(time.Now(), small, w, h, sc.scale(), func(r rect) *image.RGBA { return m.photo(r, w, h) }); found {
+				on("alert", card(pic))
 			}
 		}
 	}()

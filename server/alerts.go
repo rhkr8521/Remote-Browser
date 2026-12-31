@@ -1,7 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"hash/crc32"
+	"image"
+	"image/draw"
+	"image/png"
 	"log"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -9,7 +17,7 @@ import (
 )
 
 // 카카오톡에 새 메시지가 오면 접속한 사람의 브라우저에도 알린다. 카카오톡의 대화에는 손대지 않고, 화면
-// 구석에 작은 알림 창이 뜨는 것만 본다. 그래서 누가 보냈는지는 알 수 없다.
+// 구석에 뜬 작은 알림 창을 사진으로 찍어 보낸다. 사진은 어디에도 저장하지 않는다.
 
 // isToast는 새 메시지 알림처럼 화면 구석에 붙은 작은 창인지 본다.
 func isToast(r rect, w, h int, scale float64) bool {
@@ -22,25 +30,67 @@ func isToast(r rect, w, h int, scale float64) bool {
 	return side && (bottom >= -at(20) && bottom <= at(90) || top >= -at(20) && top <= at(40))
 }
 
-// alertWatch는 떠 있는 창을 기억한다. 값은 이미 알림으로 쳤는지다.
+// alertWatch는 떠 있는 창을 기억한다. seen은 한 번이라도 알림 창으로 본 창이다.
 type alertWatch struct {
 	seen   map[xproto.Window]bool
 	small  map[xproto.Window]rect
+	toasts map[xproto.Window]*toast
 	last   time.Time
 	missed int
 }
 
-func newAlertWatch() *alertWatch {
-	return &alertWatch{seen: map[xproto.Window]bool{}, small: map[xproto.Window]rect{}}
+type toast struct {
+	rect
+	born      time.Time
+	sum, sent uint32 // 방금 찍은 사진과 마지막으로 보낸 사진
+	told      bool
 }
 
-// check는 알림 창이 새로 떴는지 본다. 메시지가 잇달아 오면 5초에 한 번만 알린다.
-func (a *alertWatch) check(now time.Time, wins map[xproto.Window]rect, w, h int, scale float64) bool {
-	found := false
-	for id, r := range wins {
-		if !a.seen[id] { // 미끄러져 들어오는 동안에는 자리가 다르므로 떠 있는 내내 본다
-			a.seen[id] = isToast(r, w, h, scale)
-			found = found || a.seen[id]
+func newAlertWatch() *alertWatch {
+	return &alertWatch{seen: map[xproto.Window]bool{}, small: map[xproto.Window]rect{}, toasts: map[xproto.Window]*toast{}}
+}
+
+// check는 알릴 메시지가 있는지 보고 알림 창의 사진을 돌려준다. 창이 미끄러지거나 그려지는 동안을 피해, 자리와
+// 그림이 두 번 이어서 같을 때 보낸다. 떠 있는 창의 내용이 바뀌면 다음 메시지가 온 것이므로 다시 알린다.
+func (a *alertWatch) check(now time.Time, wins map[xproto.Window]rect, w, h int, scale float64, photo func(rect) *image.RGBA) (found bool, pic *image.RGBA) {
+	const gap = 2 * time.Second // 알림 사이의 가장 짧은 간격이자, 그림이 멈추지 않을 때 기다리는 시간
+	free := now.Sub(a.last) >= gap
+	for _, id := range slices.Sorted(maps.Keys(wins)) {
+		r := wins[id]
+		if !isToast(r, w, h, scale) {
+			continue
+		}
+		a.seen[id] = true
+		if framed(id, wins) {
+			continue
+		}
+		t := a.toasts[id]
+		if t == nil {
+			t = &toast{born: now}
+			a.toasts[id] = t
+		}
+		p := photo(r)
+		if p != nil && blank(p) {
+			p = nil
+		}
+		sum := uint32(0)
+		if p != nil {
+			sum = crc32.ChecksumIEEE(p.Pix)
+		}
+		still := p != nil && t.rect == r && t.sum == sum
+		t.rect, t.sum = r, sum
+		if t.told && sum == t.sent || found || !free || !still && (t.told || now.Sub(t.born) < gap) {
+			continue
+		}
+		t.told, t.sent = true, sum
+		found, pic = true, p
+	}
+	for id, t := range a.toasts {
+		if _, ok := wins[id]; !ok {
+			if !t.told && !found && free { // 찍기 전에 사라졌어도 알리기는 한다
+				found = true
+			}
+			delete(a.toasts, id)
 		}
 	}
 	for id := range a.seen {
@@ -48,11 +98,70 @@ func (a *alertWatch) check(now time.Time, wins map[xproto.Window]rect, w, h int,
 			delete(a.seen, id)
 		}
 	}
-	if !found || now.Sub(a.last) < 5*time.Second {
-		return false
+	if found {
+		a.last = now
 	}
-	a.last = now
+	return found, pic
+}
+
+// framed는 다른 창을 감싼 그림자 창인지 본다. 같은 알림을 두 번 보내지 않게 안쪽 창만 쓴다.
+func framed(id xproto.Window, wins map[xproto.Window]rect) bool {
+	r := wins[id]
+	for other, o := range wins {
+		c := r.cut(o)
+		if other == id || c.w <= 0 || c.h <= 0 || c.area()*10 < o.area()*8 || o.area()*2 < r.area() {
+			continue
+		}
+		if o.area() < r.area() || o.area() == r.area() && other < id {
+			return true
+		}
+	}
+	return false
+}
+
+// blank는 아직 아무것도 그리지 않은 창인지 본다.
+func blank(p *image.RGBA) bool {
+	for i := 4; i < len(p.Pix); i += 4 {
+		if [4]byte(p.Pix[i:i+4]) != [4]byte(p.Pix[:4]) {
+			return false
+		}
+	}
 	return true
+}
+
+// photo는 화면에 보이는 그대로 찍는다.
+func (m *wm) photo(r rect, w, h int) *image.RGBA {
+	r = r.cut(rect{0, 0, w, h})
+	if r.w <= 0 || r.h <= 0 {
+		return nil
+	}
+	got, err := xproto.GetImage(m.x, xproto.ImageFormatZPixmap, xproto.Drawable(m.root), int16(r.x), int16(r.y), uint16(r.w), uint16(r.h), ^uint32(0)).Reply()
+	if err != nil || len(got.Data) < r.w*r.h*4 {
+		return nil
+	}
+	p := image.NewRGBA(image.Rect(0, 0, r.w, r.h))
+	for i := 0; i < len(p.Pix); i += 4 {
+		p.Pix[i], p.Pix[i+1], p.Pix[i+2], p.Pix[i+3] = got.Data[i+2], got.Data[i+1], got.Data[i], 255
+	}
+	return p
+}
+
+// card는 사진을 브라우저 알림에 맞는 가로세로 2:1 PNG로 만든다. 비율이 다르면 Windows와 Android가 양 끝을
+// 잘라 이름이나 내용이 보이지 않는다. 남는 자리는 알림 창의 바탕색으로 채운다.
+func card(p *image.RGBA) []byte {
+	if p == nil {
+		return nil
+	}
+	w, h := p.Rect.Dx(), p.Rect.Dy()
+	box := image.NewRGBA(image.Rect(0, 0, max(w, h*2), max(h, (w+1)/2)))
+	draw.Draw(box, box.Rect, image.NewUniform(p.At(min(3, w-1), h/2)), image.Point{}, draw.Src)
+	at := image.Pt((box.Rect.Dx()-w)/2, (box.Rect.Dy()-h)/2)
+	draw.Draw(box, p.Rect.Add(at), p, image.Point{}, draw.Src)
+	var b bytes.Buffer
+	if png.Encode(&b, box) != nil {
+		return nil
+	}
+	return b.Bytes()
 }
 
 // miss는 아무도 앱을 보지 않을 때 떴다가 사라진 작은 창을 끝내 알림으로 치지 않았으면 크기와 자리를 기록에
@@ -215,18 +324,24 @@ func (s *Server) rest() {
 }
 
 // alert는 알림을 켠 사람 가운데 지금 앱을 보고 있지 않은 사람에게 알린다.
-func (s *Server) alert(a *appDef) {
+func (s *Server) alert(a *appDef, pic []byte) {
 	shown := s.screen.Load().id == a.id
 	n := 0
+	msg := map[string]any{"t": "alert", "app": a.id}
+	if len(pic) > 0 {
+		msg["img"] = base64.StdEncoding.EncodeToString(pic)
+	}
 	s.mu.Lock()
 	for c := range s.clients {
 		if c.alerts && (c.away || !shown) {
-			c.push(map[string]any{"t": "alert", "app": a.id})
+			c.push(msg)
 			n++
 		}
 	}
 	s.mu.Unlock()
-	if n > 0 {
+	if n > 0 && len(pic) > 0 {
 		log.Printf(tr("%s: 새 알림을 브라우저 %d곳에 보냈습니다", "%s: sent a new alert to %d browser(s)"), a.name, n)
+	} else if n > 0 {
+		log.Printf(tr("%s: 새 알림을 사진 없이 브라우저 %d곳에 보냈습니다", "%s: sent a new alert without a picture to %d browser(s)"), a.name, n)
 	}
 }

@@ -431,9 +431,9 @@ func (s *Server) openApp(a *appDef, link string, ratio float64) error {
 		k := float64(dpi) / 96
 		w, h := fitSize(int(float64(s.wantW)*k), int(float64(s.wantH)*k), maxW*maxH) // 앱이 지금 화면의 가운데에 창을 띄우게 한다
 		s.resize.Unlock()
-		sc, err = s.desktop.startAppScreen(a, w, h, dpi, func(what string) {
+		sc, err = s.desktop.startAppScreen(a, w, h, dpi, func(what string, pic []byte) {
 			if what == "alert" {
-				s.alert(a)
+				s.alert(a, pic)
 			} else if s.screen.Load() == s.appScreen(a.id) {
 				s.broadcast(map[string]any{"t": "hidden", "app": a.id})
 			}

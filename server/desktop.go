@@ -203,7 +203,7 @@ func startDesktop(cfg *Config, uid, fps int) (*Desktop, error) {
 }
 
 // startAppScreen은 앱을 처음 열 때 앱 전용 화면을 만든다. 쓰지 않으면 메모리를 쓰지 않는다.
-func (d *Desktop) startAppScreen(a *appDef, w, h int, dpi int64, on func(what string)) (*Screen, error) {
+func (d *Desktop) startAppScreen(a *appDef, w, h int, dpi int64, on func(what string, pic []byte)) (*Screen, error) {
 	sc := &Screen{id: a.id, display: a.display, output: "screen", imeSocket: a.shared("im.sock"), wine: a.wine}
 	sc.dpi.Store(dpi)
 	server, wm := appScreenProc+" "+a.name, appWM+" "+a.name

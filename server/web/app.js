@@ -274,7 +274,7 @@ async function onMessage(m) {
   else if (m.t === 'hidden') hiddenWindows(m.app);
   else if (m.t === 'away') toast(T.apps.away(T.names[m.app]), 15000, () => { act({ id: m.app }, 'open'); keys.focus(); });
   else if (m.t === 'desk') deskMenu(m);
-  else if (m.t === 'alert') showAlert(m.app);
+  else if (m.t === 'alert') showAlert(m.app, m.img);
   else if (m.t === 'gone') { chromeGone = m.on; showGone(); }
   else if (m.t === 'app') { appId = m.id; deskMenu(null); showGone(); document.title = T.names[m.id] || m.id; waitApp(null); }
   else if (m.t === 'stat') server = m;
@@ -756,9 +756,10 @@ async function setAlerts(on) {
   sendLook();
   toast(on ? T.alerts.done : T.alerts.stopped, 8000);
 }
-async function showAlert(id) {
+async function showAlert(id, img) { // img는 카카오톡 알림 창의 사진. 보낸 사람과 내용이 들어 있다
   if (!alertsOn()) return;
   const how = { body: T.alerts.text, icon: `icons/${id}.png`, tag: id, renotify: true, data: id };
+  if (img) how.image = `data:image/png;base64,${img}`;
   const reg = await worker;
   if (reg) return reg.showNotification(T.names[id], how);
   const n = new Notification(T.names[id], how);
