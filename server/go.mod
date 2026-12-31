@@ -6,7 +6,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/websocket v1.5.3
 	github.com/jezek/xgb v1.3.1
-	github.com/pion/interceptor v0.1.53
+	github.com/pion/interceptor v0.1.54
 	github.com/pion/logging v0.2.4
 	github.com/pion/rtcp v1.2.21
 	github.com/pion/rtp v1.10.6
