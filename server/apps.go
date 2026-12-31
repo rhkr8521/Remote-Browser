@@ -144,8 +144,11 @@ func (h *appHost) run(args []string) {
 	}
 	h.mu.Unlock()
 	start := args
-	if node != "" && !h.app.wine { // Windows용 앱은 필요할 때 스스로 GPU를 쓴다
-		start = append(gpuFlags(node), args...)
+	if !h.app.wine {
+		start = append([]string{noFade}, args...)
+		if node != "" { // Windows용 앱은 필요할 때 스스로 GPU를 쓴다
+			start = append(gpuFlags(node), start...)
+		}
 	}
 	cmd := command(h.app.run, start)
 	cmd.Env = append(os.Environ(), "APP_DPI="+dpi)

@@ -135,7 +135,7 @@ func (h *chromeHost) start(set chromeSetup) {
 		os.Setenv("DBUS_SESSION_BUS_ADDRESS", set.Bus)
 	}
 	args := []string{"--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
-		"--start-maximized", "--hide-crash-restore-bubble", "--password-store=basic", "--lang=" + h.cfg.Lang}
+		"--start-maximized", "--hide-crash-restore-bubble", "--password-store=basic", noFade, "--lang=" + h.cfg.Lang}
 	if exec.Command("unshare", "-U", "true").Run() != nil {
 		log.Print(tr("경고: Chrome 보안 샌드박스를 켤 수 없습니다. --security-opt seccomp=unconfined 옵션으로 실행하세요.", "Warning: the Chrome security sandbox cannot be enabled. Run with --security-opt seccomp=unconfined."))
 		args = append(args, "--no-sandbox", "--test-type")

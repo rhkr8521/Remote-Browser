@@ -105,11 +105,16 @@ func gpuFlags(node string) []string {
 }
 
 // gpuScreen은 GPU로 그릴 수 있는(DRI3) 가상 화면이다. VNC 접속은 쓰지 않으므로
-// 포트를 열지 않고, 비밀번호 없이는 아무도 붙을 수 없는 소켓만 만든다.
-func gpuScreen(display, node string) []string {
+// 포트를 열지 않고, 비밀번호 없이는 아무도 붙을 수 없는 소켓만 만든다. GLX는 Wine만 쓴다. 켜 두면 투명한
+// 화면 형식이 여럿 생기고, Chrome이 그중 EGL이 모르는 것을 골라 팝업을 띄울 때 GPU를 잃는다.
+func gpuScreen(display, node string, glx bool) []string {
 	sock := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "screen"+strings.TrimPrefix(display, ":")+".sock")
-	return []string{"Xvnc", display, "-geometry", fmt.Sprintf("%dx%d", maxW, maxH), "-depth", "24", "-rendernode", node,
+	cmd := []string{"Xvnc", display, "-geometry", fmt.Sprintf("%dx%d", maxW, maxH), "-depth", "24", "-rendernode", node,
 		"-SecurityTypes", "VncAuth", "-rfbport", "-1", "-rfbunixpath", sock, "-nolisten", "tcp", "-noreset", "-auth", os.Getenv("XAUTHORITY")}
+	if !glx {
+		cmd = append(cmd, "-extension", "GLX")
+	}
+	return cmd
 }
 
 // works는 가상 화면이 뜨는지 미리 한 번 실행해 본다.
@@ -171,7 +176,7 @@ func startDesktop(cfg *Config, uid, fps int) (*Desktop, error) {
 		if set.Node = renderNode(); set.Node == "" {
 			set.Note = "nodevice"
 			log.Print(tr("Chrome 그리기에 쓸 수 있는 Intel/AMD GPU가 없어 CPU로 그립니다", "No Intel/AMD GPU can draw Chrome, using the CPU"))
-		} else if gpu := gpuScreen(sc.display, set.Node); works(sc, gpu) {
+		} else if gpu := gpuScreen(sc.display, set.Node, false); works(sc, gpu) {
 			server, sc.output = gpu, "VNC-0"
 		} else {
 			set.Node, set.Note = "", "failed"
@@ -193,6 +198,7 @@ func startDesktop(cfg *Config, uid, fps int) (*Desktop, error) {
 	d.keep(sc, "PulseAudio", "pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--log-level=error", "--disallow-module-loading=yes",
 		"-L", "module-native-protocol-unix auth-anonymous=1 socket="+sound, "-L", "module-null-sink sink_name=out rate=48000 channels=2", "-L", "module-always-sink")
 	d.keep(sc, "openbox", "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
+	sc.keepPopups() // Chrome이 켜지기 전이라야 처음 창부터 적용된다
 	return d, nil
 }
 
@@ -208,7 +214,7 @@ func (d *Desktop) startAppScreen(a *appDef, w, h int, onHidden func()) (*Screen,
 		node := d.chromeSet.Node // Chrome도 GPU로 그리지 못했으면 비어 있다
 		d.mu.Unlock()
 		if node != "" {
-			if gpu := gpuScreen(a.display, node); works(sc, gpu) {
+			if gpu := gpuScreen(a.display, node, a.wine); works(sc, gpu) {
 				run, sc.output, sc.node = gpu, "VNC-0", node
 			}
 			sc.clean()
@@ -225,6 +231,7 @@ func (d *Desktop) startAppScreen(a *appDef, w, h int, onHidden func()) (*Screen,
 		if a.wine {
 			return sc, sc.tendWindows(onHidden)
 		}
+		sc.keepPopups()
 	}
 	return sc, nil
 }
