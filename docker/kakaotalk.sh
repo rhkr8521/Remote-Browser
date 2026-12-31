@@ -1,5 +1,5 @@
 #!/bin/sh
-# Windows용 카카오톡을 Wine으로 실행한다: kakaotalk update | run | show
+# Windows용 카카오톡을 Wine으로 실행한다: kakaotalk update | run | show | folder <폴더>
 # Wine은 Debian 공식 저장소에서(apt가 서명 확인), 카카오톡은 카카오 공식 서버에서 받아
 # 카카오의 전자 서명을 확인한 뒤 설치한다. 관리자 권한 없이 전용 사용자의 폴더에만 둔다.
 set -eu
@@ -147,6 +147,8 @@ run() {
 case "${1:-}" in
   update) update ;;
   run) run ;;
+  folder) # 폴더 창을 연다. Windows가 아는 주소로 바꾼다
+    exec "$wine" explorer.exe "C:$(printf %s "${2#"$WINEPREFIX/drive_c"}" | tr / '\\')" ;;
   show) exec "$wine" "$exe" ;;
-  *) echo "kakaotalk update | run | show" >&2; exit 2 ;;
+  *) echo "kakaotalk update | run | show | folder" >&2; exit 2 ;;
 esac

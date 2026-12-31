@@ -1,0 +1,25 @@
+# Windows 앱이 여는 폴더 창 등에 붙이는 제목 표시줄
+border.width: 1
+padding.width: 16
+padding.height: 12
+window.client.padding.width: 0
+window.client.padding.height: 0
+window.handle.width: 0
+window.label.text.justify: left
+window.*.border.color: #b9c1c2
+window.*.title.bg: flat solid
+window.active.title.bg.color: #e6eaea
+window.inactive.title.bg.color: #f3f5f5
+window.*.title.separator.color: #cfd6d6
+window.*.label.bg: parentrelative
+window.active.label.text.color: #1d2425
+window.inactive.label.text.color: #7b8687
+window.*.button.*.bg: parentrelative
+window.active.button.*.image.color: #1d2425
+window.inactive.button.*.image.color: #7b8687
+window.*.button.hover.bg: flat solid
+window.*.button.hover.bg.color: #d64545
+window.*.button.hover.image.color: #ffffff
+window.*.button.pressed.bg: flat solid
+window.*.button.pressed.bg.color: #b23636
+window.*.button.pressed.image.color: #ffffff

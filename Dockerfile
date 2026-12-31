@@ -9,9 +9,10 @@ RUN gcc -O2 -Wall -shared -fPIC -o /rb-shm.so /ime/rb-shm.c
 RUN apt-get update && apt-get install -y --no-install-recommends locales && rm -rf /var/lib/apt/lists/* && localedef -i ko_KR -f UTF-8 /ko_KR.utf8
 RUN gcc -O2 -Wall -Wno-unused-parameter -shared -fPIC -o /im-rb.so /ime/im-rb.c $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0)
 # Wine으로 실행하는 앱에 글자를 넣는 Windows용 도우미 (x64만)
-COPY ime/rb-type.c ime/rb-files.c /ime/
+COPY ime/rb-type.c ime/rb-files.c ime/rb-menu.c /ime/
 RUN mkdir /wine; if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 && rm -rf /var/lib/apt/lists/* && \
-    for f in rb-type rb-files; do x86_64-w64-mingw32-gcc -O2 -Wall -s -o /wine/$f.exe /ime/$f.c || exit 1; done; fi
+    for f in rb-type rb-files; do x86_64-w64-mingw32-gcc -O2 -Wall -s -o /wine/$f.exe /ime/$f.c || exit 1; done && \
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -shared -o /wine/rb-menu.dll /ime/rb-menu.c -lole32 -luuid; fi
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
@@ -61,6 +62,7 @@ RUN set -e; groupadd -g 64000 app; useradd -m -u 64000 -g app app; \
     if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       for d in lib/wine lib/x86_64-linux-gnu/wine share/wine; do ln -s "/data/kakao/.local/lib/wine/usr/$d" "/usr/$d"; done; \
     fi
+COPY docker/themes /usr/share/themes/
 COPY docker/openbox.xml docker/dbus.conf docker/kakao.reg /etc/remote-browser/
 COPY docker/chrome-policy.json /etc/opt/chrome/policies/managed/remote-browser.json
 COPY docker/chrome.list docker/chrome-apt.conf docker/claude.list ime/immodules.cache /etc/remote-browser/

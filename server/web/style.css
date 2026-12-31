@@ -109,6 +109,16 @@ html:not(.touch) #b-keys { display: none; }
 #toast:has(button) { padding: 0; }
 #toast button { padding: 11px 18px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
 #screen:has(#unmute:not([hidden])) #toast { margin-bottom: 56px; } /* 소리 켜기 단추에 가리지 않게 */
+/* 앱의 빈 곳을 오른쪽 클릭했을 때의 메뉴 */
+#desk { position: absolute; width: max-content; max-width: min(300px, calc(100% - 16px)); padding: 6px; border-radius: 10px; background: #1d2425; color: #e8eeeb; font-size: 14px; box-shadow: 0 6px 24px #0008; }
+#desk p { margin: 6px 8px 12px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+#desk button { display: block; width: 100%; min-height: 38px; padding: 6px 12px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#desk button:disabled { color: #8b9896; cursor: default; }
+#desk .row { display: flex; gap: 6px; }
+#desk .row button { text-align: center; background: #3a4644; }
+#desk .row .danger { background: #b23636; color: #fff; font-weight: 600; }
+@media (hover: hover) { #desk > button:enabled:hover { background: #ffffff1f; } }
+.touch #desk button { min-height: 44px; }
 /* 파일 주고받기. 원격 Chrome의 다운로드 단추와 메뉴 단추를 피해 오른쪽 아래에 둔다. */
 #files { position: absolute; right: 84px; bottom: 12px; display: grid; gap: 8px; width: 320px; max-width: calc(100% - 24px); }
 #files .card { padding: 12px 14px; border-radius: 10px; background: #1d2425; color: #e8eeeb; font-size: 14px; box-shadow: 0 6px 24px #0008; }

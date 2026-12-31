@@ -197,14 +197,15 @@ func startDesktop(cfg *Config, uid, fps int) (*Desktop, error) {
 	os.Setenv("PULSE_SERVER", "unix:"+sound)
 	d.keep(sc, "PulseAudio", "pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--log-level=error", "--disallow-module-loading=yes",
 		"-L", "module-native-protocol-unix auth-anonymous=1 socket="+sound, "-L", "module-null-sink sink_name=out rate=48000 channels=2", "-L", "module-always-sink")
-	d.keep(sc, "openbox", "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
+	d.keep(sc, "openbox", "openbox", "--config-file", openboxConfig)
 	sc.keepPopups() // Chrome이 켜지기 전이라야 처음 창부터 적용된다
 	return d, nil
 }
 
 // startAppScreen은 앱을 처음 열 때 앱 전용 화면을 만든다. 쓰지 않으면 메모리를 쓰지 않는다.
-func (d *Desktop) startAppScreen(a *appDef, w, h int, onHidden func()) (*Screen, error) {
+func (d *Desktop) startAppScreen(a *appDef, w, h int, dpi int64, on func(what string)) (*Screen, error) {
 	sc := &Screen{id: a.id, display: a.display, output: "screen", imeSocket: a.shared("im.sock"), wine: a.wine}
+	sc.dpi.Store(dpi)
 	server, wm := appScreenProc+" "+a.name, appWM+" "+a.name
 	if d.pid(server) == 0 {
 		sc.clean()
@@ -227,10 +228,14 @@ func (d *Desktop) startAppScreen(a *appDef, w, h int, onHidden func()) (*Screen,
 	sc.setup(w, h, 60)
 	sc.cmd("xsetroot", "-solid", "#23282a").Run() // 창이 화면보다 작은 앱의 바탕
 	if d.pid(wm) == 0 {
-		d.keep(sc, wm, "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
 		if a.wine {
-			return sc, sc.tendWindows(onHidden)
+			sc.frames = filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "openbox-"+a.id+".xml")
+			sc.wmPid = func() int { return d.pid(wm) }
+			sc.scaleFrames()
+			d.keep(sc, wm, "openbox", "--config-file", sc.frames)
+			return sc, sc.tendWindows(on)
 		}
+		d.keep(sc, wm, "openbox", "--config-file", openboxConfig)
 		sc.keepPopups()
 	}
 	return sc, nil

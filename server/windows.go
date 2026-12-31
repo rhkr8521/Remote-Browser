@@ -1,8 +1,10 @@
 package main
 
 import (
+	"log"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jezek/xgb"
@@ -131,8 +133,10 @@ func (m *wm) tell(w xproto.Window, what string, data ...uint32) {
 func (m *wm) raise(w xproto.Window)    { m.tell(w, "_NET_RESTACK_WINDOW", 2, 0, 0) } // 입력하던 곳은 그대로 둔다
 func (m *wm) activate(w xproto.Window) { m.tell(w, "_NET_ACTIVE_WINDOW", 2) }
 
+// move는 제목 표시줄까지 친 왼쪽 위를 옮긴다. 그냥 옮기면 Wine의 창은 안쪽이 기준이라 제목 표시줄이 밀려난다.
 func (m *wm) move(w xproto.Window, x, y int) {
-	xproto.ConfigureWindowChecked(m.x, w, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(x), uint32(y)}).Check()
+	const northWest, hasX, hasY, pager = 1, 1 << 8, 1 << 9, 2 << 12
+	m.tell(w, "_NET_MOVERESIZE_WINDOW", northWest|hasX|hasY|pager, uint32(x), uint32(y))
 }
 
 func (m *wm) size() (w, h int, err error) {
@@ -156,7 +160,11 @@ func (m *wm) windows() (out []window) {
 		if err != nil {
 			continue
 		}
-		out = append(out, window{w, slices.Contains(m.list(w, "_NET_WM_STATE"), hidden), rect{int(at.DstX), int(at.DstY), int(g.Width), int(g.Height)}})
+		r := rect{int(at.DstX), int(at.DstY), int(g.Width), int(g.Height)}
+		if f := m.list(w, "_NET_FRAME_EXTENTS"); len(f) == 4 && f[2] > 0 { // 제목 표시줄까지 창으로 친다: 왼쪽, 오른쪽, 위, 아래
+			r = rect{r.x - int(f[0]), r.y - int(f[2]), r.w + int(f[0]+f[1]), r.h + int(f[2]+f[3])}
+		}
+		out = append(out, window{w, slices.Contains(m.list(w, "_NET_WM_STATE"), hidden), r})
 	}
 	return out
 }
@@ -170,6 +178,31 @@ func (m *wm) restore() int {
 		}
 	}
 	return len(all)
+}
+
+// minimized는 최소화한 창이 있는지 본다.
+func (sc *Screen) minimized() bool {
+	m, err := openWM(sc.display)
+	if err != nil {
+		return false
+	}
+	defer m.x.Close()
+	return slices.ContainsFunc(m.windows(), func(w window) bool { return w.hidden })
+}
+
+// closeFolders는 Wine의 폴더 창을 닫는다.
+func (sc *Screen) closeFolders() {
+	m, err := openWM(sc.display)
+	if err != nil {
+		return
+	}
+	defer m.x.Close()
+	for _, w := range m.windows() {
+		c, err := xproto.GetProperty(m.x, false, w.id, xproto.AtomWmClass, xproto.AtomString, 0, 64).Reply()
+		if err == nil && strings.HasPrefix(string(c.Value), "explorer.exe\x00") {
+			m.tell(w.id, "_NET_CLOSE_WINDOW", 0, 2)
+		}
+	}
 }
 
 func (sc *Screen) restoreWindows() int {
@@ -225,8 +258,8 @@ func (sc *Screen) gather() {
 }
 
 // tendWindows는 창이 화면을 채우지 않는 앱의 창을 돌본다. 새 창은 화면 안의 맨 앞에 두고, 끌어올 수 없을 만큼
-// 밖으로 나간 창은 되돌린다. 사용자가 옮긴 창은 그 밖에는 건드리지 않는다. 숨은 창이 생기면 onHidden을 부른다.
-func (sc *Screen) tendWindows(onHidden func()) error {
+// 밖으로 나간 창은 되돌린다. 사용자가 옮긴 창은 그 밖에는 건드리지 않는다. 숨은 창이 생기면 "hidden", 새 메시지 알림이 뜨면 "alert"로 on을 부른다.
+func (sc *Screen) tendWindows(on func(what string)) error {
 	m, err := openWM(sc.display)
 	if err != nil {
 		return err
@@ -234,6 +267,7 @@ func (sc *Screen) tendWindows(onHidden func()) error {
 	go func() {
 		defer m.x.Close()
 		known, covered, away, w, h := map[xproto.Window]bool{}, map[xproto.Window]int{}, map[xproto.Window]rect{}, 0, 0
+		alerts := newAlertWatch()
 		for range time.Tick(250 * time.Millisecond) {
 			fw, fh, err := m.size()
 			if err != nil {
@@ -272,7 +306,14 @@ func (sc *Screen) tendWindows(onHidden func()) error {
 			}
 			known = now
 			if newlyHidden(m.windows(), covered, w*h) {
-				onHidden()
+				on("hidden")
+			}
+			small := m.shown("kakaotalk.exe")
+			for _, r := range alerts.miss(small, sc.focus.resting(), w, h, sc.scale()) {
+				log.Printf(tr("카카오톡: 새 메시지 알림으로 치지 않은 창 (크기 %dx%d, 위치 %d,%d, 화면 %dx%d)", "KakaoTalk: window not treated as a message alert (size %dx%d, position %d,%d, screen %dx%d)"), r.w, r.h, r.x, r.y, w, h)
+			}
+			if alerts.check(time.Now(), small, w, h, sc.scale()) {
+				on("alert")
 			}
 		}
 	}()

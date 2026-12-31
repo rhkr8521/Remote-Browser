@@ -131,6 +131,7 @@ type saver struct {
 	root string
 	from []string // 살펴볼 폴더
 	deep int      // 그 안의 몇 단계 폴더까지 볼지
+	mu   sync.Mutex
 	seen map[string]saved
 	busy func(files map[string]bool) map[string]bool
 }
@@ -140,12 +141,13 @@ type saved struct {
 	mod   time.Time
 	since time.Time
 	sent  bool
+	kept  bool // 보내지 못했다
 }
 
 func newSaver(a *appDef, root, home string) *saver {
 	v := &saver{root: root, seen: map[string]saved{}, busy: writing}
 	if a.wine {
-		user := filepath.Join(home, ".wine/drive_c/users", os.Getenv("USER"))
+		user := wineHome(home)
 		v.from, v.deep = []string{filepath.Join(user, "Documents"), filepath.Join(user, "Downloads"), filepath.Join(user, "Desktop"), filepath.Join(user, "Pictures")}, 3
 	} else {
 		v.from = []string{filepath.Join(home, "Downloads")}
@@ -154,10 +156,12 @@ func newSaver(a *appDef, root, home string) *saver {
 }
 
 func (v *saver) run() {
+	v.mu.Lock()
 	for _, f := range v.list() { // 전부터 있던 파일은 보내지 않는다
 		f.sent = true
 		v.seen[f.path] = f.saved
 	}
+	v.mu.Unlock()
 	for now := range time.Tick(time.Second) {
 		v.scan(now)
 	}
@@ -202,7 +206,17 @@ func (v *saver) list() (out []foundFile) {
 	return out
 }
 
+// passed는 내 PC로 넘긴 뒤로 바뀌지 않은 파일인지 본다.
+func (v *saver) passed(p string) bool {
+	st, err := os.Lstat(p)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	s := v.seen[p]
+	return err == nil && s.sent && !s.kept && s.size == st.Size() && s.mod.Equal(st.ModTime())
+}
+
 func (v *saver) scan(now time.Time) {
+	v.mu.Lock()
 	found, ready := map[string]bool{}, map[string]bool{}
 	for _, f := range v.list() {
 		found[f.path] = true
@@ -225,6 +239,7 @@ func (v *saver) scan(now time.Time) {
 			delete(v.seen, p)
 		}
 	}
+	v.mu.Unlock() // 큰 파일을 복사하는 동안 passed가 기다리지 않게 한다. seen은 여기서만 바꾼다
 	if len(ready) == 0 {
 		return
 	}
@@ -233,13 +248,16 @@ func (v *saver) scan(now time.Time) {
 		if busy[p] {
 			continue
 		}
-		if err := v.pass(p); err != nil {
+		err := v.pass(p)
+		if err != nil {
 			log.Printf(tr("파일을 보낼 수 없습니다: %v", "Could not pass on a file: %v"), err)
 		}
+		v.mu.Lock()
 		if s, ok := v.seen[p]; ok {
-			s.sent = true
+			s.sent, s.kept = true, err != nil
 			v.seen[p] = s
 		}
+		v.mu.Unlock()
 	}
 }
 

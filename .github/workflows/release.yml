@@ -70,6 +70,7 @@ jobs:
             else # GitHub에서 카카오 서버에 연결되지 않을 때가 있다. 이미지 문제가 아니다
               echo "::warning::카카오 서버에 연결되지 않아 카카오톡 실행은 확인하지 못함"
             fi
+            docker exec rb-test test -s /usr/lib/remote-browser/rb-menu.dll || fail "폴더 창의 다운로드 메뉴가 없음"
             docker exec -u kakao rb-test python3 -I /usr/local/lib/remote-browser/wine-emoji.py /data/kakao/.local/lib/wine || fail "이모지 수정이 이 Wine에 맞지 않음"
             docker exec rb-test test -s /usr/lib/remote-browser/fonts/RemoteBrowserSansKR-Regular.otf || fail "이미지에 이모지 글꼴이 없음"
             if docker exec -u dev rb-test ls /data/kakao; then fail "Claude가 카카오톡 데이터를 읽을 수 있음"; fi
@@ -86,6 +87,7 @@ jobs:
             if docker exec -u "${a#*:}" rb-test test -w "/data/transfer/${a%:*}/up"; then fail "$a 가 올린 파일을 바꿀 수 있음"; fi
             if docker exec -u 64001 rb-test ls "/data/transfer/${a%:*}"; then fail "Chrome이 $a 의 파일을 볼 수 있음"; fi
           done
+          docker exec rb-test test -f /usr/share/themes/remote-browser-2x/openbox-3/close.xbm || fail "폴더 창의 제목 표시줄이 없음"
           # Claude의 파일 선택은 서버로 넘어가고, 묻는 사람이 없으면 취소된다.
           docker exec rb-test grep -q 'FileChooser=remote-browser' /etc/xdg/xdg-desktop-portal/portals.conf || fail "Claude의 파일 선택이 연결되지 않음"
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/files/x)" = 401 || fail "로그인 없이 파일을 받을 수 있음"

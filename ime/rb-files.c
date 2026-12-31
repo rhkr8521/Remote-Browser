@@ -225,7 +225,32 @@ static DWORD WINAPI reader(void *thread) {
     return 0;
 }
 
+// Wine의 폴더 창이 뜨면 오른쪽 클릭 메뉴에 다운로드를 넣는 rb-menu.dll을 붙인다. 카카오톡 안에서 열린
+// 파일 선택 창도 같은 부품을 쓰므로, 프로그램이 explorer.exe인지 확인한다.
+static void attach(HWND w) {
+    static HWND seen[32];
+    static HMODULE dll;
+    static int next;
+    wchar_t c[32], path[MAX_PATH];
+    DWORD pid, tid, n = MAX_PATH;
+    if (!GetClassNameW(w, c, 32) || lstrcmpW(c, L"SHELLDLL_DefView")) return;
+    for (int i = 0; i < 32; i++)
+        if (seen[i] == w) return;
+    tid = GetWindowThreadProcessId(w, &pid);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    BOOL ok = p && QueryFullProcessImageNameW(p, 0, path, &n);
+    if (p) CloseHandle(p);
+    wchar_t *name = ok ? wcsrchr(path, '\\') : NULL;
+    if (!name || lstrcmpiW(name + 1, L"explorer.exe")) return;
+    if (!dll) dll = LoadLibraryW(L"rb-menu.dll");
+    if (!dll) return;
+    seen[next++ % 32] = w;
+    SetWindowsHookExW(WH_CALLWNDPROC, (HOOKPROC)GetProcAddress(dll, "on_call"), dll, tid);
+    SetWindowsHookExW(WH_MSGFILTER, (HOOKPROC)GetProcAddress(dll, "on_menu"), dll, tid);
+}
+
 static void CALLBACK shown(HWINEVENTHOOK h, DWORD e, HWND w, LONG object, LONG child, DWORD t, DWORD ms) {
+    if (object == OBJID_WINDOW && w) attach(w);
     if (object == OBJID_WINDOW && w && !GetWindowLongPtrW(w, GWLP_ID)) look();
 }
 

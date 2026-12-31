@@ -114,6 +114,14 @@ func (in *Input) move(x, y int) {
 	in.fake(xproto.MotionNotify, 0, x, y)
 }
 
+// onDesk는 마우스가 창이 없는 빈 곳에 있는지 본다.
+func (in *Input) onDesk() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	p, err := xproto.QueryPointer(in.x, in.root).Reply()
+	return err == nil && p.Child == 0
+}
+
 func (in *Input) button(b byte, down bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()

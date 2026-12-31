@@ -7,7 +7,7 @@ const T = ko ? {
   blockedTitle: '이 주소는 차단됐습니다', blockedSub: (ip) => `로그인을 5번 틀려 ${ip}에서는 로그인할 수 없습니다.`, lockedTitle: '이 계정은 잠겼습니다', lockedSub: '인증 번호를 여러 번 틀려 로그인할 수 없습니다.', again: '다시 시도',
   unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
   apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
-    wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, hidden: '숨은 창이 있습니다. 여기를 눌러 주세요.', error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
+    wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, hidden: '숨은 창이 있습니다. 여기를 눌러 주세요.', away: (n) => `${n} 창을 최소화했습니다. 다시 열려면 여기를 눌러 주세요.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
   wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, wrongCode: (n) => `인증 번호가 맞지 않습니다. 앱에 새로 나온 번호를 넣으세요.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: '화면 그리기', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
@@ -23,6 +23,11 @@ const T = ko ? {
   },
   names: { chrome: 'Chrome', claude: 'Claude', kakao: '카카오톡' },
   menu: '메뉴', keyboard: '키보드', appsTitle: '앱', hintMouse: '마우스를 오른쪽 아래 구석으로 가져가면 메뉴 단추가 나옵니다.', hintTouch: '이 손잡이를 누르면 메뉴가 열립니다. 화면을 건드리면 잠깐 나타납니다.',
+  alerts: { on: '새 메시지 알림 켜기', off: '새 메시지 알림 끄기', text: '새 메시지가 왔습니다.', done: '알림을 켰습니다. 다른 탭이나 창을 보고 있을 때 새 메시지가 오면 알려 드립니다. 이 탭은 열어 두세요.', stopped: '알림을 껐습니다.',
+    https: '알림은 https 주소로 접속해야 쓸 수 있습니다.', none: '이 브라우저는 알림을 지원하지 않습니다.', denied: '브라우저가 알림을 막고 있습니다. 주소창 옆의 사이트 설정에서 알림을 허용한 뒤 다시 켜 주세요.' },
+  desk: { folder: '받은 파일 폴더 열기', none: '지울 받은 파일이 없습니다', clear: (n, s) => `받은 파일 모두 지우기 (${n}개, ${s})`,
+    ask: (n, s) => `서버에 남은 받은 파일 ${n}개(${s})를 지울까요? 내 PC에 받은 파일은 그대로 있습니다. 대화방에서 다시 열려면 새로 받아야 하며, 보관 기간이 지난 파일은 다시 받을 수 없습니다.`,
+    yes: '지우기', no: '취소', done: (n) => `받은 파일 ${n}개를 지웠습니다.`, failed: '파일을 지우지 못했습니다. 다시 시도해 주세요.' },
   gone: '열려 있는 Chrome 창이 없습니다.', openChrome: 'Chrome 열기',
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
   relay: '영상을 중계하는 서버(TURN)에 연결되지 않습니다. 이 네트워크가 막고 있거나 서버의 인터넷 연결에 문제가 있을 수 있습니다.',
@@ -33,7 +38,7 @@ const T = ko ? {
   blockedTitle: 'This address is blocked', blockedSub: (ip) => `You cannot log in from ${ip} after 5 wrong tries.`, lockedTitle: 'This account is locked', lockedSub: 'You cannot log in after too many wrong codes.', again: 'Try again',
   unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
   apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'Viewing', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
-    wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, hidden: 'Some windows are hidden. Click here to show them.', error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
+    wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, hidden: 'Some windows are hidden. Click here to show them.', away: (n) => `${n} is minimized. Click here to open it again.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
   wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, wrongCode: (n) => `That code is not correct. Enter the newest code from your app.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Drawing', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
@@ -49,6 +54,11 @@ const T = ko ? {
   },
   names: { chrome: 'Chrome', claude: 'Claude', kakao: 'KakaoTalk' },
   menu: 'Menu', keyboard: 'Keyboard', appsTitle: 'Apps', hintMouse: 'Move the mouse to the bottom right corner to show the menu button.', hintTouch: 'Tap this handle to open the menu. It appears for a moment when you touch the screen.',
+  alerts: { on: 'Turn on message alerts', off: 'Turn off message alerts', text: 'You have a new message.', done: 'Alerts are on. You will be notified of new messages while you are in another tab or window. Keep this tab open.', stopped: 'Alerts are off.',
+    https: 'Alerts only work over https.', none: 'This browser does not support notifications.', denied: 'Your browser is blocking notifications. Allow them in the site settings next to the address bar, then turn alerts on again.' },
+  desk: { folder: 'Open received files', none: 'No received files to delete', clear: (n, s) => `Delete all received files (${n}, ${s})`,
+    ask: (n, s) => `Delete the ${n} received files (${s}) left on the server? Files already on your device stay. To open them in a chat again you must download them again, and expired files cannot be downloaded.`,
+    yes: 'Delete', no: 'Cancel', done: (n) => `Deleted ${n} received files.`, failed: 'Could not delete the files. Try again.' },
   gone: 'No Chrome window is open.', openChrome: 'Open Chrome',
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
   relay: 'Cannot reach the video relay (TURN). This network may block it, or the server may have lost its internet connection.',
@@ -197,7 +207,7 @@ function outdated(st) {
 function connect() {
   clearTimeout(retryTimer);
   const s = ws = new WebSocket(location.href.replace(/^http/, 'ws').replace(/[?#].*$/, '').replace(/[^/]*$/, 'ws'));
-  s.onopen = () => { retry = 0; send({ t: 'ice' }); };
+  s.onopen = () => { retry = 0; send({ t: 'ice' }); sendLook(); };
   s.onmessage = (e) => onMessage(JSON.parse(e.data));
   s.onclose = async () => {
     if (s !== ws || !active) return;
@@ -262,8 +272,11 @@ async function onMessage(m) {
   else if (m.t === 'clip') setClipboard(m.s);
   else if (m.t === 'ime') { remoteIme = m.on; imeLive = m.live; if (remoteIme) keys.classList.remove('floating'); remoteFocus(m.on && !m.live); }
   else if (m.t === 'hidden') hiddenWindows(m.app);
+  else if (m.t === 'away') toast(T.apps.away(T.names[m.app]), 15000, () => { act({ id: m.app }, 'open'); keys.focus(); });
+  else if (m.t === 'desk') deskMenu(m);
+  else if (m.t === 'alert') showAlert(m.app);
   else if (m.t === 'gone') { chromeGone = m.on; showGone(); }
-  else if (m.t === 'app') { appId = m.id; showGone(); document.title = T.names[m.id] || m.id; waitApp(null); }
+  else if (m.t === 'app') { appId = m.id; deskMenu(null); showGone(); document.title = T.names[m.id] || m.id; waitApp(null); }
   else if (m.t === 'stat') server = m;
   else if (m.t === 'file') gotFile(m);
   else if (m.t === 'filedone') { const c = cards.get(m.id); if (c) { cards.delete(m.id); c.remove(); } }
@@ -332,7 +345,7 @@ function pos(e) {
   const clamp = (v, max) => Math.max(0, Math.min(max - 1, Math.round(v)));
   return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - top - (bh - vh * k) / 2) / k, vh) };
 }
-const onUI = (e) => e.target.closest('#bar, #b-menu, #unmute, #files, #gone, #toast');
+const onUI = (e) => e.target.closest('#bar, #b-menu, #unmute, #files, #gone, #toast, #desk');
 screenEl.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch') fingerMove(e);
   else { nearCorner(e); if (!onUI(e)) send({ t: 'm', ...pos(e) }); }
@@ -342,6 +355,7 @@ screenEl.addEventListener('pointerdown', (e) => {
   setTouch(e.pointerType === 'touch');
   if (onUI(e)) return;
   e.preventDefault();
+  deskMenu(null);
   if (panelOpen()) return togglePanel(false); // 바깥을 누르면 닫기만 하고 원격에는 보내지 않는다
   if (touch) peek(3000);
   unmute();
@@ -351,6 +365,7 @@ screenEl.addEventListener('pointerdown', (e) => {
   keys.style.left = Math.min(e.clientX, screenEl.clientWidth - 120) + 'px';
   keys.style.top = Math.min(e.clientY + 14, screenEl.clientHeight - 30) + 'px';
   keys.focus({ preventScroll: true });
+  deskAt = [e.clientX, e.clientY];
   if (touch) fingerDown(e);
   else send({ t: 'b', b: e.button, d: true, ...pos(e) });
 });
@@ -694,6 +709,65 @@ function hiddenWindows(id) { // 최소화하거나 덮여서 안 보이는 창�
   hiddenAt = performance.now();
   toast(T.apps.hidden, 10000, () => openApp({ id, name: T.names[id], active: true }));
 }
+// 앱의 빈 곳을 오른쪽 클릭(길게 누르기)하면 서버에 쌓인 받은 파일을 정리하는 메뉴를 그 자리에 띄운다.
+let deskAt = [0, 0];
+function deskMenu(m) {
+  const box = $('desk');
+  box.hidden = !m;
+  if (!m) return;
+  const size = sizeText(m.size), close = () => { deskMenu(null); keys.focus({ preventScroll: true }); };
+  const place = () => { // 화면 밖으로 나가지 않게 한다
+    box.style.left = Math.max(8, Math.min(deskAt[0], screenEl.clientWidth - box.offsetWidth - 8)) + 'px';
+    box.style.top = Math.max(8, Math.min(deskAt[1], screenEl.clientHeight - box.offsetHeight - 8)) + 'px';
+  };
+  const clear = button(m.n ? T.desk.clear(m.n, size) : T.desk.none, () => {
+    const yes = button(T.desk.yes, async () => {
+      close();
+      const r = await fetch(`api/apps/${m.app}/clear`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.ok && r.json(), () => null);
+      toast(r ? T.desk.done(r.n) : T.desk.failed, 6000);
+    }), row = el('div', '', 'row');
+    yes.className = 'danger';
+    row.append(yes, button(T.desk.no, close));
+    box.replaceChildren(el('p', T.desk.ask(m.n, size)), row);
+    place();
+  });
+  clear.disabled = !m.n;
+  const alerts = button(alertsOn() ? T.alerts.off : T.alerts.on, () => { close(); setAlerts(!alertsOn()); });
+  box.replaceChildren(alerts, button(T.desk.folder, () => { close(); act({ id: m.app }, 'folder'); }), clear);
+  place();
+}
+// 앱에 새 메시지가 오면 이 브라우저의 알림으로 알린다. 켜고 끄는 것은 브라우저마다 따로 기억한다.
+const canAlert = () => isSecureContext && 'Notification' in window;
+const alertsOn = () => canAlert() && Notification.permission === 'granted' && localStorage.getItem('alerts') === '1';
+// 서버는 보고 있지 않은 사람에게만 알린다.
+const sendLook = () => send({ t: 'look', d: !document.hidden && document.hasFocus(), b: alertsOn() ? 1 : 0 });
+let worker = null; // 휴대폰의 Chrome은 서비스 워커로만 알림을 띄울 수 있다
+function readyAlerts() {
+  if (alertsOn() && !worker && navigator.serviceWorker) worker = navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).catch(() => null);
+}
+async function setAlerts(on) {
+  if (on) {
+    if (!isSecureContext) return toast(T.alerts.https, 8000);
+    if (!canAlert()) return toast(T.alerts.none, 8000);
+    if (await Notification.requestPermission() !== 'granted') return toast(T.alerts.denied, 12000);
+  }
+  localStorage.setItem('alerts', on ? '1' : '0');
+  readyAlerts();
+  sendLook();
+  toast(on ? T.alerts.done : T.alerts.stopped, 8000);
+}
+async function showAlert(id) {
+  if (!alertsOn()) return;
+  const how = { body: T.alerts.text, icon: `icons/${id}.png`, tag: id, renotify: true, data: id };
+  const reg = await worker;
+  if (reg) return reg.showNotification(T.names[id], how);
+  const n = new Notification(T.names[id], how);
+  n.onclick = () => { window.focus(); n.close(); act({ id }, 'open'); };
+}
+navigator.serviceWorker?.addEventListener('message', (e) => { if (Object.hasOwn(T.names, e.data?.open)) act({ id: e.data.open }, 'open'); });
+readyAlerts();
+for (const e of ['focus', 'blur']) window.addEventListener(e, sendLook);
+document.addEventListener('visibilitychange', sendLook);
 function waitApp(a) {
   clearInterval(waitTimer);
   toast('');

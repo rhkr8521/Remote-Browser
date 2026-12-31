@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -26,6 +28,9 @@ type Screen struct {
 	gathering   atomic.Bool
 	dpi         atomic.Int64 // 앱을 켤 때 정한 배율. 96이 100%다. 정하지 않았으면 0
 	cursor      atomic.Pointer[cursorMsg]
+	frames      string // 배율에 맞춘 창 관리자 설정 파일
+	wmPid       func() int
+	focus       focusRest
 }
 
 // imeState는 조합 중인 글자를 원격 화면에 바로 보여 줄 수 있는지 알린다.
@@ -49,6 +54,29 @@ func (sc *Screen) scale() float64 {
 		return float64(d) / 96
 	}
 	return 1
+}
+
+const openboxConfig = "/etc/remote-browser/openbox.xml"
+
+// scaleFrames는 폴더 창 등의 제목 표시줄을 앱의 배율에 맞춘다. 창 관리자가 떠 있으면 바로 적용한다.
+func (sc *Screen) scaleFrames() {
+	b, err := os.ReadFile(openboxConfig)
+	if err == nil && sc.frames != "" {
+		err = os.WriteFile(sc.frames, frameConfig(b, sc.scale()), 0o600)
+	}
+	if err != nil {
+		log.Print(err)
+	} else if sc.frames != "" && sc.wmPid() > 0 {
+		syscall.Kill(sc.wmPid(), syscall.SIGUSR2) // openbox가 설정을 다시 읽는다
+	}
+}
+
+func frameConfig(b []byte, scale float64) []byte {
+	b = bytes.ReplaceAll(b, []byte("<size>10</size>"), fmt.Appendf(nil, "<size>%d</size>", int(math.Round(10*scale))))
+	if scale >= 1.5 {
+		b = bytes.Replace(b, []byte("<name>remote-browser</name>"), []byte("<name>remote-browser-2x</name>"), 1)
+	}
+	return b
 }
 
 // screenDPI는 접속한 화면의 배율을 앱에 쓸 값으로 바꾼다.

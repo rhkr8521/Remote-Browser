@@ -68,6 +68,9 @@ type Client struct {
 	btns  map[byte]bool
 	relay []iceServer // 도메인 이름으로 접속했고 영상 중계를 설정했을 때만 있다
 	since time.Time
+	// 아래 둘은 srv.mu로 지킨다
+	away   bool // 다른 탭이나 창을 보고 있다
+	alerts bool // 브라우저 알림을 켰다
 }
 
 type message struct {
@@ -357,6 +360,7 @@ func (c *Client) cleanup() {
 		c.srv.last = nil
 	}
 	c.srv.mu.Unlock()
+	c.srv.rest()
 }
 
 func (s *Server) connected(c *Client) bool {
@@ -441,6 +445,9 @@ func (c *Client) handle(m *message) {
 			return
 		}
 		input.move(int(m.X), int(m.Y))
+		if sc := s.screen.Load(); b == 3 && m.D && sc.wine && input.onDesk() {
+			go c.deskMenu(sc.id)
+		}
 		input.button(b, m.D)
 		if m.D {
 			c.btns[b] = true
@@ -468,6 +475,8 @@ func (c *Client) handle(m *message) {
 		input.commit(m.S)
 	case "paste":
 		input.paste(m.S)
+	case "look":
+		c.looks(m.D, m.B == 1)
 	case "up":
 		c.releaseAll()
 	case "stat":

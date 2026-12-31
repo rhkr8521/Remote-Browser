@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,6 +29,7 @@ import (
 type appDef struct {
 	id, name, display  string
 	update, run, again []string // 내려받기, 실행, 이미 떠 있는 앱의 창을 다시 보이기
+	folder             []string // 폴더 창 열기
 	scheme             string   // 웹페이지에서 이 앱으로 돌아올 때 쓰는 주소
 	draws              string   // 화면을 그리는 실행 파일
 	wine               bool     // Wine으로 실행하는 Windows용 앱
@@ -47,7 +49,7 @@ func appsFor(arch string) []*appDef {
 		update: []string{"claude-update"}, run: []string{"run-claude"}, again: []string{"claude-desktop"}}}
 	if arch == "amd64" { // Windows용 프로그램을 Wine으로 실행하므로 x64에서만 된다
 		list = append(list, &appDef{id: "kakao", name: tr("카카오톡", "KakaoTalk"), display: ":2", wine: true, draws: "KakaoTalk.exe",
-			update: []string{"kakaotalk", "update"}, run: []string{"kakaotalk", "run"}, again: []string{"kakaotalk", "show"}})
+			update: []string{"kakaotalk", "update"}, run: []string{"kakaotalk", "run"}, again: []string{"kakaotalk", "show"}, folder: []string{"kakaotalk", "folder"}})
 	}
 	return list
 }
@@ -270,12 +272,26 @@ func runAppHost(id string) {
 	}
 	h := &appHost{app: app, state: "stopped"}
 	mux := http.NewServeMux()
+	var files *saver
 	if root := os.Getenv("RB_FILES"); root != "" {
-		go newSaver(app, root, os.Getenv("HOME")).run()
+		files = newSaver(app, root, os.Getenv("HOME"))
+		go files.run()
 		mux.HandleFunc("POST /sent", func(_ http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 			if name := string(b); name != "" && name == filepath.Base(name) {
 				markSent(filepath.Join(root, "down", name))
+			}
+		})
+	}
+	if app.wine {
+		got := newReceived(os.Getenv("HOME"), files)
+		mux.HandleFunc("GET /received", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, got.count()) })
+		mux.HandleFunc("POST /clear", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, got.clear()) })
+		mux.HandleFunc("POST /folder", func(w http.ResponseWriter, _ *http.Request) {
+			if h.get() == "running" {
+				if cmd := command(app.folder, []string{got.folder()}); cmd.Start() == nil {
+					go cmd.Wait()
+				}
 			}
 		})
 	}
@@ -415,8 +431,10 @@ func (s *Server) openApp(a *appDef, link string, ratio float64) error {
 		k := float64(dpi) / 96
 		w, h := fitSize(int(float64(s.wantW)*k), int(float64(s.wantH)*k), maxW*maxH) // 앱이 지금 화면의 가운데에 창을 띄우게 한다
 		s.resize.Unlock()
-		sc, err = s.desktop.startAppScreen(a, w, h, func() {
-			if s.screen.Load() == s.appScreen(a.id) {
+		sc, err = s.desktop.startAppScreen(a, w, h, dpi, func(what string) {
+			if what == "alert" {
+				s.alert(a)
+			} else if s.screen.Load() == s.appScreen(a.id) {
 				s.broadcast(map[string]any{"t": "hidden", "app": a.id})
 			}
 		})
@@ -435,7 +453,9 @@ func (s *Server) openApp(a *appDef, link string, ratio float64) error {
 		s.resize.Unlock()
 	}
 	if state != "running" && state != "preparing" { // 배율은 앱을 켤 때만 바꿀 수 있다
-		sc.dpi.Store(dpi)
+		if sc.dpi.Swap(dpi) != dpi && a.wine {
+			sc.scaleFrames()
+		}
 	}
 	s.wantApp.Store(sc)
 	if _, err := a.ask("POST", fmt.Sprintf("/open?dpi=%d&node=%s", sc.dpi.Load(), url.QueryEscape(sc.node)), link); err != nil {
@@ -469,6 +489,9 @@ func (s *Server) onWindows(sc *Screen, visible bool) {
 	if !visible {
 		if s.screen.Load() == sc {
 			s.show(s.desktop.screen)
+			if sc.minimized() { // 작업 표시줄이 없으니 되돌리는 방법을 알려 준다
+				s.broadcast(map[string]any{"t": "away", "app": sc.id})
+			}
 		}
 	} else if s.wantApp.CompareAndSwap(sc, nil) {
 		s.show(sc)
@@ -500,6 +523,7 @@ func (s *Server) show(sc *Screen) {
 	}
 	s.broadcast(map[string]any{"t": "app", "id": sc.id})
 	s.broadcast(sc.imeState())
+	go s.rest()
 }
 
 // waitStop은 서버를 끌 때 앱이 데이터를 저장하고 끝나기를 기다린다.
@@ -553,6 +577,19 @@ func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 		var ask struct{ Scale float64 } // 접속한 모니터의 배율
 		json.NewDecoder(io.LimitReader(r.Body, 1000)).Decode(&ask)
 		err = s.openApp(app, "", ask.Scale)
+	case app != nil && app.wine && s.cfg.Apps && action == "folder":
+		_, err = app.ask("POST", "/folder", "")
+	case app != nil && app.wine && s.cfg.Apps && action == "clear":
+		var out string
+		if out, err = app.ask("POST", "/clear", ""); err == nil {
+			n, _ := strconv.Atoi(out)
+			if sc := s.appScreen(id); sc != nil { // 열어 둔 폴더 창에는 지운 파일이 그대로 보인다
+				sc.closeFolders()
+			}
+			log.Printf(tr("%s: 받은 파일 %d개를 지웠습니다", "%s: deleted %d received files"), app.name, n)
+			reply(w, 200, map[string]any{"n": n})
+			return
+		}
 	case app != nil && s.cfg.Apps && action == "stop":
 		s.wantApp.Store(nil)
 		_, err = app.ask("POST", "/stop", "")
@@ -565,4 +602,19 @@ func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 200, map[string]any{"ok": true})
+}
+
+// deskMenu는 앱의 빈 곳을 오른쪽 클릭한 사람에게 받은 파일을 정리하는 메뉴를 띄우게 한다.
+func (c *Client) deskMenu(id string) {
+	a := findApp(id)
+	if a == nil {
+		return
+	}
+	out, err := a.ask("GET", "/received", "")
+	if err != nil {
+		return
+	}
+	var n, size int64
+	fmt.Sscan(out, &n, &size)
+	c.push(map[string]any{"t": "desk", "app": id, "n": n, "size": size})
 }
