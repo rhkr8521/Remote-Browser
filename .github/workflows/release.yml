@@ -158,9 +158,13 @@ jobs:
           rm -rf "$GNUPGHOME"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
+          name: github-pages-${{ github.run_attempt }} # 다시 돌릴 때 앞서 올린 것과 겹치지 않게 한다
           path: site
+      - run: sleep 15 # 방금 올린 파일을 GitHub이 바로 찾지 못할 때가 있다
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
