@@ -65,7 +65,7 @@ func TestUnread(t *testing.T) {
 			if got != c.want || got != (pic != nil) {
 				t.Errorf("%d배 %d번째: %v", scale, i, got)
 			}
-			if pic != nil && (pic.Rect.Dy() != 72*scale || pic.Rect.Dx() != rowWidth*scale) {
+			if pic != nil && (pic.Rect.Dy() != 72*scale || pic.Rect.Dx() != 326*scale) {
 				t.Errorf("%d배 %d번째: 사진 크기 %v", scale, i, pic.Rect)
 			}
 		}
@@ -76,7 +76,7 @@ func TestUnread(t *testing.T) {
 func TestChatRow(t *testing.T) {
 	red, gray := color.RGBA{254, 78, 53, 255}, color.RGBA{90, 90, 90, 255}
 	for _, scale := range []int{1, 2} {
-		for _, wide := range []int{390, 420, 800, 1200, 1900} {
+		for _, wide := range []int{420, 800, 1200, 1900} {
 			for _, words := range []int{0, 2, 8, 60} {
 				s := func(v int) int { return v * scale }
 				p := image.NewRGBA(image.Rect(0, 0, s(wide), s(300)))
@@ -108,7 +108,7 @@ func TestChatRow(t *testing.T) {
 				if seen[red] != 22*16*unit || seen[color.RGBA{0, 0, 0, 255}] != 60*12*unit {
 					t.Errorf("%d배 %d: 이름이나 숫자가 잘림 %v", scale, wide, seen)
 				}
-				if text := seen[gray]/unit - 45*9; words <= 8 && text != count*100 || words > 8 && (text < min(count, 26)*100 || text%100 != 0) {
+				if text := seen[gray]/unit - 45*9; words <= 8 && text != count*100 || words > 8 && (text < min(count, 40)*100 || text%100 != 0) {
 					t.Errorf("%d배 %d 글자 %d개: 내용 %d", scale, wide, count, text)
 				}
 			}

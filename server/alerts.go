@@ -152,59 +152,22 @@ func (m *wm) read(from xproto.Drawable, r rect) *image.RGBA {
 	return p
 }
 
-// cardWidth는 알림의 사진 칸을 고해상도 화면에서도 채우는 너비다. 작은 사진은 브라우저가 키워 주지 않는다.
-const cardWidth = 720
-
-// card는 사진을 브라우저 알림에 붙일 PNG로 만든다.
+// card는 사진을 브라우저 알림에 맞는 가로세로 2:1 PNG로 만든다. 비율이 다르면 Windows와 Android가 양 끝을
+// 잘라 이름이나 내용이 보이지 않는다. 남는 자리는 알림 창의 바탕색으로 채운다.
 func card(p *image.RGBA) []byte {
 	if p == nil {
 		return nil
 	}
-	var b bytes.Buffer
-	if png.Encode(&b, enlarge(frame(p), cardWidth)) != nil {
-		return nil
-	}
-	return b.Bytes()
-}
-
-// frame은 가로세로를 2:1로 맞춘다. 비율이 다르면 Windows와 Android가 양 끝을 잘라 이름이나 내용이 보이지
-// 않는다. 남는 자리는 알림 창의 바탕색으로 채운다.
-func frame(p *image.RGBA) *image.RGBA {
 	w, h := p.Rect.Dx(), p.Rect.Dy()
 	box := image.NewRGBA(image.Rect(0, 0, max(w, h*2), max(h, (w+1)/2)))
 	draw.Draw(box, box.Rect, image.NewUniform(p.At(min(3, w-1), h/2)), image.Point{}, draw.Src)
 	at := image.Pt((box.Rect.Dx()-w)/2, (box.Rect.Dy()-h)/2)
 	draw.Draw(box, p.Rect.Add(at), p, image.Point{}, draw.Src)
-	return box
-}
-
-// enlarge는 width보다 작은 사진을 이웃한 점을 섞어 부드럽게 키운다.
-func enlarge(p *image.RGBA, width int) *image.RGBA {
-	w, h := p.Rect.Dx(), p.Rect.Dy()
-	if w >= width {
-		return p
+	var b bytes.Buffer
+	if png.Encode(&b, box) != nil {
+		return nil
 	}
-	height := (h*width + w/2) / w
-	out := image.NewRGBA(image.Rect(0, 0, width, height))
-	// spot은 새 점이 놓이는 원래 자리의 두 점과, 뒤쪽 점을 섞는 비율(256분의 몇)이다
-	spot := func(i, from, to int) (a, b, mix int) {
-		v := max(0, ((2*i+1)*from*128)/to-128)
-		a = min(v>>8, from-1)
-		return a, min(a+1, from-1), v & 255
-	}
-	for y := range height {
-		y0, y1, my := spot(y, h, height)
-		for x := range width {
-			x0, x1, mx := spot(x, w, width)
-			for c := range 4 {
-				px := func(x, y int) int { return int(p.Pix[y*p.Stride+x*4+c]) }
-				top := px(x0, y0)*(256-mx) + px(x1, y0)*mx
-				low := px(x0, y1)*(256-mx) + px(x1, y1)*mx
-				out.Pix[y*out.Stride+x*4+c] = byte((top*(256-my) + low*my) >> 16)
-			}
-		}
-	}
-	return out
+	return b.Bytes()
 }
 
 // toastSized는 대화창이나 도움말이 아니라 알림 창만 한 크기인지 본다.
