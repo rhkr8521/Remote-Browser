@@ -137,7 +137,7 @@ usage() {
   c 'user add <name>' '계정 추가 (각자 다른 Chrome 사용)' 'Add an account with its own Chrome'
   c 'user remove <name>' '계정과 그 브라우저 데이터 삭제' 'Delete an account and its browser data'
   h '성능과 연결' 'Performance and access'
-  c 'gpu on|off' 'Chrome 화면을 GPU로 그리기 (Intel/AMD)' 'Draw Chrome with the GPU (Intel/AMD)'
+  c 'gpu on|off' 'Chrome과 앱을 GPU로 그리기 (Intel/AMD)' 'Draw Chrome and the apps with the GPU (Intel/AMD)'
   c nvidia 'NVIDIA 그래픽카드 연결' 'Set up an NVIDIA card'
   c 'cloudflare [off]' 'Cloudflare 터널로 외부 접속' 'Outside access via Cloudflare Tunnel'
   c 'workspace <dir>' 'Claude가 다룰 서버 폴더 연결 (끊기: off)' 'Let Claude work in a server folder (or: off)'
@@ -663,8 +663,8 @@ cmd_gpu() {
   esac
   put CHROME_GPU "$1"
   echo
-  if [ "$1" = on ]; then ok "$(t "Chrome 화면을 GPU로 그립니다" "Chrome will be drawn with the GPU")"
-  else ok "$(t "Chrome 화면을 CPU로 그립니다" "Chrome will be drawn with the CPU")"; fi
+  if [ "$1" = on ]; then ok "$(t "Chrome과 앱 화면을 GPU로 그립니다" "Chrome and the apps will be drawn with the GPU")"
+  else ok "$(t "모든 화면을 CPU로 그립니다" "Everything will be drawn with the CPU")"; fi
   apply
 }
 

@@ -36,7 +36,7 @@ sudo remote-browser setup
 | `sudo remote-browser 2fa on` | 2단계 인증 켜기 (끄려면 `off`, 다른 계정은 뒤에 아이디) |
 | `sudo remote-browser user` | 계정 목록 보기 |
 | `sudo remote-browser user add <아이디>` | 계정 추가 (지우려면 `remove`) |
-| `sudo remote-browser gpu on` | Chrome 화면도 GPU로 그리기 (끄려면 `off`) |
+| `sudo remote-browser gpu on` | Chrome과 앱 화면도 GPU로 그리기 (끄려면 `off`) |
 | `sudo remote-browser workspace <폴더>` | Claude가 다룰 서버 폴더 연결 (끊으려면 `off`) |
 | `sudo remote-browser lan off` | 원격 Chrome과 앱의 내부망 접근 차단 (허용은 `on`) |
 | `sudo remote-browser cloudflare` | Cloudflare 터널로 접속할 때 영상 중계 설정 (끄려면 `off`) |
@@ -81,7 +81,7 @@ apt로 설치하면 GPU를 자동으로 연결해 영상 인코딩에 씁니다.
 - **Intel, AMD:** 따로 할 일이 없습니다.
 - **NVIDIA:** 서버에 NVIDIA 드라이버가 있어야 합니다. `setup`이 카드를 감지하면 필요한 도구(nvidia-container-toolkit)를 설치할지 묻습니다. 이미 설정을 마쳤다면 `sudo remote-browser nvidia`를 실행하세요.
 
-**Chrome 화면도 GPU로 그리기:** 기본은 CPU입니다. 영상 인코딩이 이미 GPU로 되고 있고 4K처럼 큰 창에서 프레임이 낮으면 `sudo remote-browser gpu on`(Compose는 `CHROME_GPU=true`)으로 켜 보세요. 1080p이거나 인코딩을 CPU로 할 때는 차이가 거의 없습니다. Intel, AMD GPU만 되고, GPU로 그리지 못하면 자동으로 CPU로 돌아갑니다. 유튜브 영상 디코딩은 계속 CPU가 합니다.
+**화면도 GPU로 그리기:** 기본은 CPU입니다. 영상 인코딩이 이미 GPU로 되고 있고 4K처럼 큰 창에서 프레임이 낮으면 `sudo remote-browser gpu on`(Compose는 `CHROME_GPU=true`)으로 켜 보세요. 1080p이거나 인코딩을 CPU로 할 때는 차이가 거의 없습니다. Intel, AMD GPU만 되고, GPU로 그리지 못하면 자동으로 CPU로 돌아갑니다. 유튜브 영상 디코딩은 계속 CPU가 합니다. 켜면 Chrome, Claude, 카카오톡에 모두 적용됩니다. 카카오톡은 글자와 창을 CPU로 그리고, 앱이 Direct3D로 그리는 부분에만 GPU를 씁니다.
 
 Compose에서 Intel, AMD GPU는 다음과 같이 연결합니다.
 
@@ -151,6 +151,9 @@ Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 
 - **PC용 카카오톡은 한 대에서만 로그인할 수 있어, 다른 PC의 카카오톡이 로그아웃될 수 있습니다.**
 - **기본 계정으로 접속한 사람은 모두 대화를 볼 수 있습니다.** 여러 명이 비밀번호를 함께 쓴다면 계정을 나누세요.
 - 창을 닫으면 Chrome으로 돌아오고 카카오톡은 계속 켜져 있습니다. 새 메시지 알림은 Chrome 화면에 나오지 않습니다. 메뉴에서 다시 누르면 창이 열리고, **종료**를 누르거나 remote-browser를 다시 시작하면 꺼집니다.
+- **창이 안 보이면** 메뉴에서 카카오톡을 다시 누르세요. 최소화하거나 다른 창에 가려진 창을 모두 꺼내 겹치지 않게 놓습니다.
+- 접속한 모니터의 배율(최대 200%)에 맞춰 또렷하게 그립니다. 배율은 카카오톡을 켤 때 정해지므로, 배율이 다른 기기로 옮겨 왔다면 메뉴에서 종료했다가 다시 여세요.
+- 글자로 쓰는 이모지(😀)는 흑백으로 나옵니다. Wine이 색 있는 글꼴을 그리지 못하기 때문입니다.
 - 사진이나 파일을 내 PC와 주고받는 기능, 소리, 통화는 지원하지 않습니다. 글자는 복사해서 붙여 넣을 수 있고, 대화의 링크는 원격 Chrome에서 열립니다.
 - 켜 두면 메모리를 약 500MB 더 씁니다. arm64(라즈베리파이 등)에서는 메뉴에 나오지 않습니다.
 
@@ -199,10 +202,12 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 | `server/monitor.go` | 서버 상태 측정, 부하에 따른 화질 조절 |
 | `server/apps.go` | 앱(Claude, 카카오톡) 실행과 화면 전환 |
 | `server/screen.go` | 가상 화면 하나의 크기와 상태 |
+| `server/windows.go` | 카카오톡처럼 창이 여럿인 앱의 창 배치 |
 | `ime/im-rb.c`, `server/ime.go` | 조합 중인 한글을 원격 입력창에 보여 주는 입력기 |
 | `server/desktop.go` | 가상 화면, 소리, Chrome 실행과 복구 |
 | `ime/rb-type.c` | Wine으로 실행하는 앱에 글자를 넣는 Windows용 도우미 |
 | `docker/chrome-update.sh`, `docker/claude-update.sh` | Chrome과 Claude 내려받기와 업데이트 |
 | `docker/kakaotalk.sh`, `docker/wine-slim.py` | Wine과 카카오톡 내려받기, 업데이트, 실행 |
+| `docker/emoji-font.py`, `docker/wine-emoji.py` | 카카오톡에서 이모지가 보이게 하는 글꼴과 Wine 수정 |
 | `packaging/` | apt 패키지와 저장소 만들기 |
 | `server/web/` | 브라우저에서 보이는 화면 |

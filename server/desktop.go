@@ -107,10 +107,18 @@ var renderNode = sync.OnceValue(func() string {
 	return ""
 })
 
+// gpuFlags는 Chrome으로 만든 프로그램이 gpuScreen에 GPU로 그리게 한다.
+func gpuFlags(node string) []string {
+	// 가상 화면에는 실제 수직동기가 없어 기다리면 오히려 프레임을 놓친다.
+	return []string{"--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl-egl", "--disable-gpu-vsync", "--render-node-override=" + node,
+		// GPU가 푼 영상은 이 가상 화면에 그릴 수 없어 재생이 오류로 멈춘다.
+		"--disable-accelerated-video-decode", "--disable-gpu-memory-buffer-video-frames"}
+}
+
 // gpuScreen은 GPU로 그릴 수 있는(DRI3) 가상 화면이다. VNC 접속은 쓰지 않으므로
 // 포트를 열지 않고, 비밀번호 없이는 아무도 붙을 수 없는 소켓만 만든다.
 func gpuScreen(display, node string) []string {
-	sock := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "screen.sock")
+	sock := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "screen"+strings.TrimPrefix(display, ":")+".sock")
 	return []string{"Xvnc", display, "-geometry", fmt.Sprintf("%dx%d", maxW, maxH), "-depth", "24", "-rendernode", node,
 		"-SecurityTypes", "VncAuth", "-rfbport", "-1", "-rfbunixpath", sock, "-nolisten", "tcp", "-noreset", "-auth", os.Getenv("XAUTHORITY")}
 }
@@ -193,12 +201,22 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 }
 
 // startAppScreen은 앱을 처음 열 때 앱 전용 화면을 만든다. 쓰지 않으면 메모리를 쓰지 않는다.
-func (d *Desktop) startAppScreen(a *appDef, w, h int) (*Screen, error) {
+func (d *Desktop) startAppScreen(a *appDef, w, h int, onHidden func()) (*Screen, error) {
 	sc := &Screen{id: a.id, display: a.display, output: "screen", imeSocket: a.shared("im.sock"), wine: a.wine}
 	server, wm := appScreenProc+" "+a.name, appWM+" "+a.name
 	if d.pid(server) == 0 {
 		sc.clean()
-		d.keep(sc, server, xvfb(a.display, os.Getenv("XAUTHORITY"))...)
+		run := xvfb(a.display, os.Getenv("XAUTHORITY"))
+		d.mu.Lock()
+		node := d.node // Chrome도 GPU로 그리지 못했으면 비어 있다
+		d.mu.Unlock()
+		if node != "" {
+			if gpu := gpuScreen(a.display, node); works(sc, gpu) {
+				run, sc.output, sc.node = gpu, "VNC-0", node
+			}
+			sc.clean()
+		}
+		d.keep(sc, server, run...)
 	}
 	if !sc.ready(100) {
 		return nil, errors.New(tr("가상 화면이 시작되지 않았습니다", "the virtual display did not start"))
@@ -208,7 +226,7 @@ func (d *Desktop) startAppScreen(a *appDef, w, h int) (*Screen, error) {
 	if d.pid(wm) == 0 {
 		d.keep(sc, wm, "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
 		if a.wine {
-			return sc, sc.keepInside()
+			return sc, sc.tendWindows(onHidden)
 		}
 	}
 	return sc, nil
@@ -241,10 +259,7 @@ func (d *Desktop) startChrome() {
 		all := slices.Clone(args)
 		d.mu.Lock()
 		if d.node != "" {
-			// 가상 화면에는 실제 수직동기가 없어 기다리면 오히려 프레임을 놓친다.
-			all = append(all, "--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl-egl", "--disable-gpu-vsync", "--render-node-override="+d.node,
-				// GPU가 푼 영상은 이 가상 화면에 그릴 수 없어 재생이 오류로 멈춘다.
-				"--disable-accelerated-video-decode", "--disable-gpu-memory-buffer-video-frames")
+			all = append(all, gpuFlags(d.node)...)
 		}
 		link := cmp.Or(d.link, d.cfg.StartURL)
 		d.link = ""
@@ -348,26 +363,13 @@ func (d *Desktop) newWindow(link ...string) {
 	}
 }
 
-// checkGPU는 Chrome이 실제로 GPU로 그리는지 보고, 아니면 CPU 방식으로 다시 시작한다.
+// checkGPU는 Chrome이 GPU로 그리지 못하면 CPU 방식으로 다시 시작한다.
 // GPU 없이 GPU용 설정을 쓰면 CPU를 훨씬 많이 쓰기 때문이다.
 func (d *Desktop) checkGPU() {
-	// GPU를 잠깐 열었다가 포기하기도 하므로 5초 이어져야 인정한다.
-	for tries, ok := 0, 0; tries < 30; {
-		time.Sleep(time.Second)
-		p := drawProcess("chrome/chrome")
-		if p != "" {
-			tries++ // Chrome이 뜬 뒤부터 센다
-		}
-		if usesGPU(p) {
-			ok++
-		} else {
-			ok = 0
-		}
-		if ok >= 5 {
-			log.Printf(tr("Chrome 그리기: GPU (%s)", "Drawing Chrome with the GPU (%s)"), d.node)
-			d.watchGPU()
-			break
-		}
+	pid := func() int { return d.pid("Chrome") }
+	always := func() bool { return true }
+	if drawsWithGPU("Chrome", "chrome/chrome", d.node, always) {
+		gpuCrashes("Chrome", "chrome/chrome", pid, always)
 	}
 	log.Print(tr("Chrome이 GPU로 그리지 못해 CPU 방식으로 다시 시작합니다", "Chrome could not draw with the GPU, restarting with the CPU"))
 	d.mu.Lock()
@@ -380,23 +382,45 @@ func (d *Desktop) checkGPU() {
 	}
 }
 
-// watchGPU는 Chrome의 GPU 프로세스가 되풀이해서 죽으면 돌아온다. 죽을 때마다 재생 중인
-// 영상이 오류로 멈추므로, 그대로 두는 것보다 CPU로 그리는 편이 낫다.
-func (d *Desktop) watchGPU() {
-	var crashes []time.Time
-	chrome, last := d.pid("Chrome"), drawProcess("chrome/chrome")
-	for {
+// drawsWithGPU는 프로그램이 실제로 GPU로 그리는지 기다려 본다. live가 거짓이 되면 그만둔다.
+func drawsWithGPU(name, app, node string, live func() bool) bool {
+	// GPU를 잠깐 열었다가 포기하기도 하므로 5초 이어져야 인정한다.
+	for tries, ok := 0, 0; tries < 30 && live(); {
 		time.Sleep(time.Second)
-		pid, p := d.pid("Chrome"), drawProcess("chrome/chrome")
-		if pid != chrome { // Chrome 전체가 다시 시작된 것은 GPU 문제가 아니다
-			chrome, last = pid, p
+		p := drawProcess(app)
+		if p != "" {
+			tries++ // 프로그램이 뜬 뒤부터 센다
+		}
+		if usesGPU(p) {
+			ok++
+		} else {
+			ok = 0
+		}
+		if ok >= 5 {
+			log.Printf(tr("%s 그리기: GPU (%s)", "Drawing %s with the GPU (%s)"), name, node)
+			return true
+		}
+	}
+	return false
+}
+
+// gpuCrashes는 그리는 프로세스가 되풀이해서 죽으면 돌아온다. 죽을 때마다 재생 중인
+// 영상이 오류로 멈추므로, 그대로 두는 것보다 CPU로 그리는 편이 낫다.
+func gpuCrashes(name, app string, main func() int, live func() bool) {
+	var crashes []time.Time
+	was, last := main(), drawProcess(app)
+	for live() {
+		time.Sleep(time.Second)
+		pid, p := main(), drawProcess(app)
+		if pid != was { // 프로그램 전체가 다시 시작된 것은 GPU 문제가 아니다
+			was, last = pid, p
 			continue
 		}
 		if p == "" || p == last {
 			continue
 		}
 		if last != "" {
-			log.Print(tr("Chrome의 GPU 프로세스가 비정상 종료되어 다시 시작됐습니다", "Chrome's GPU process crashed and was restarted"))
+			log.Printf(tr("%s의 GPU 프로세스가 비정상 종료되어 다시 시작됐습니다", "The GPU process of %s crashed and was restarted"), name)
 			crashes = append(crashes, time.Now())
 			if n := len(crashes); n >= 2 && time.Since(crashes[n-2]) < 10*time.Minute {
 				return

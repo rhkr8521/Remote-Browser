@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"log"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -361,7 +362,7 @@ func watchX(sc *Screen, onCursor func(cursorMsg), onClipboard func(string), onDr
 				onDraw(time.Now())
 			case xfixes.CursorNotifyEvent:
 				if c, err := xfixes.GetCursorImage(x).Reply(); err == nil {
-					onCursor(encodeCursor(c))
+					onCursor(encodeCursor(c, sc.scale()))
 				}
 			case xfixes.SelectionNotifyEvent:
 				go func() {
@@ -416,96 +417,6 @@ func watchWindows(x *xgb.Conn, root xproto.Window, onFull, onVisible func(bool))
 	}
 }
 
-// restoreWindows는 최소화한 창을 모두 되돌리고 창의 수를 돌려준다.
-func (sc *Screen) restoreWindows() int {
-	x, err := xgb.NewConnDisplay(sc.display)
-	if err != nil {
-		return 0
-	}
-	defer x.Close()
-	root := xproto.Setup(x).DefaultScreen(x).Root
-	atom := func(name string) xproto.Atom {
-		if r, err := xproto.InternAtom(x, false, uint16(len(name)), name).Reply(); err == nil {
-			return r.Atom
-		}
-		return 0
-	}
-	list := func(w xproto.Window, prop xproto.Atom) (out []uint32) {
-		if r, err := xproto.GetProperty(x, false, w, prop, xproto.GetPropertyTypeAny, 0, 256).Reply(); err == nil && r.Format == 32 {
-			for v := r.Value; len(v) >= 4; v = v[4:] {
-				out = append(out, xgb.Get32(v))
-			}
-		}
-		return out
-	}
-	active, state, hidden := atom("_NET_ACTIVE_WINDOW"), atom("_NET_WM_STATE"), uint32(atom("_NET_WM_STATE_HIDDEN"))
-	all := list(root, atom("_NET_CLIENT_LIST"))
-	for _, w := range all {
-		if slices.Contains(list(xproto.Window(w), state), hidden) {
-			ev := xproto.ClientMessageEvent{Format: 32, Window: xproto.Window(w), Type: active, Data: xproto.ClientMessageDataUnionData32New([]uint32{2, 0, 0, 0, 0})}
-			xproto.SendEventChecked(x, false, root, xproto.EventMaskSubstructureRedirect|xproto.EventMaskSubstructureNotify, string(ev.Bytes())).Check()
-		}
-	}
-	return len(all)
-}
-
-// keepInside는 새로 뜬 창이나, 화면이 작아져 밖으로 나간 창을 화면 안으로 옮긴다. 사용자가 직접
-// 옮긴 창은 건드리지 않는다. 창이 화면을 채우지 않는 앱에서만 쓴다.
-func (sc *Screen) keepInside() error {
-	x, err := xgb.NewConnDisplay(sc.display)
-	if err != nil {
-		return err
-	}
-	root := xproto.Setup(x).DefaultScreen(x).Root
-	name := "_NET_CLIENT_LIST"
-	list, err := xproto.InternAtom(x, false, uint16(len(name)), name).Reply()
-	if err != nil {
-		x.Close()
-		return err
-	}
-	go func() {
-		defer x.Close()
-		known, w, h := map[xproto.Window]bool{}, 0, 0
-		for range time.Tick(250 * time.Millisecond) {
-			full, err := xproto.GetGeometry(x, xproto.Drawable(root)).Reply()
-			if err != nil {
-				return // 가상 화면이 끝났다
-			}
-			resized := int(full.Width) != w || int(full.Height) != h
-			w, h = int(full.Width), int(full.Height)
-			r, err := xproto.GetProperty(x, false, root, list.Atom, xproto.GetPropertyTypeAny, 0, 256).Reply()
-			if err != nil {
-				return
-			}
-			now := map[xproto.Window]bool{}
-			for v := r.Value; len(v) >= 4; v = v[4:] {
-				win := xproto.Window(xgb.Get32(v))
-				now[win] = true
-				if known[win] && !resized {
-					continue
-				}
-				g, err := xproto.GetGeometry(x, xproto.Drawable(win)).Reply()
-				if err != nil {
-					continue
-				}
-				at, err := xproto.TranslateCoordinates(x, win, root, 0, 0).Reply()
-				if err != nil {
-					continue
-				}
-				left, top := inside(int(at.DstX), int(g.Width), w), inside(int(at.DstY), int(g.Height), h)
-				if left != int(at.DstX) || top != int(at.DstY) {
-					xproto.ConfigureWindow(x, win, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(left), uint32(top)})
-				}
-			}
-			known = now
-		}
-	}()
-	return nil
-}
-
-// inside는 창의 한쪽 위치를 화면 안으로 맞춘다. 창이 더 크면 제목 표시줄이 있는 앞쪽을 보인다.
-func inside(at, size, screen int) int { return max(0, min(at, screen-size)) }
-
 type cursorMsg struct {
 	T   string `json:"t"`
 	Img string `json:"img"`
@@ -513,19 +424,35 @@ type cursorMsg struct {
 	Y   int    `json:"y"`
 }
 
-func encodeCursor(c *xfixes.GetCursorImageReply) cursorMsg {
-	w, h := int(c.Width), int(c.Height)
+// encodeCursor는 커서를 그림으로 바꾼다. 크게 그리는 화면의 커서는 그 배율만큼 줄인다.
+func encodeCursor(c *xfixes.GetCursorImageReply, scale float64) cursorMsg {
+	w, h := max(1, int(math.Round(float64(c.Width)/scale))), max(1, int(math.Round(float64(c.Height)/scale)))
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	visible := false
-	for i := 0; i < w*h && i < len(c.CursorImage); i++ {
-		p := c.CursorImage[i]
-		visible = visible || p>>24 != 0
-		img.SetRGBA(i%w, i/w, color.RGBA{byte(p >> 16), byte(p >> 8), byte(p), byte(p >> 24)})
+	for i := 0; i < w*h; i++ {
+		var sum [4]int
+		n := 0
+		x0, y0 := int(float64(i%w)*scale), int(float64(i/w)*scale)
+		for y := y0; y < min(int(c.Height), max(y0+1, int(float64(i/w+1)*scale))); y++ {
+			for x := x0; x < min(int(c.Width), max(x0+1, int(float64(i%w+1)*scale))); x++ {
+				if at := y*int(c.Width) + x; at < len(c.CursorImage) {
+					for k := range sum {
+						sum[k] += int(c.CursorImage[at] >> (8 * k) & 0xff)
+					}
+					n++
+				}
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		visible = visible || sum[3] != 0
+		img.SetRGBA(i%w, i/w, color.RGBA{byte(sum[2] / n), byte(sum[1] / n), byte(sum[0] / n), byte(sum[3] / n)})
 	}
 	if !visible {
 		return cursorMsg{T: "cursor"}
 	}
 	var b bytes.Buffer
 	png.Encode(&b, img)
-	return cursorMsg{"cursor", base64.StdEncoding.EncodeToString(b.Bytes()), int(c.Xhot), int(c.Yhot)}
+	return cursorMsg{"cursor", base64.StdEncoding.EncodeToString(b.Bytes()), int(float64(c.Xhot) / scale), int(float64(c.Yhot) / scale)}
 }

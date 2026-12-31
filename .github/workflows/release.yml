@@ -62,6 +62,8 @@ jobs:
             grep -Eq '"kakao"[^}]*"running","active":true' apps.json || fail "카카오톡이 뜨지 않음"
             sleep 5
             docker exec rb-test pgrep -u kakao -f rb-type.exe || fail "카카오톡 글자 도우미가 없음"
+            docker exec -u kakao rb-test python3 -I /usr/local/lib/remote-browser/wine-emoji.py /data/kakao/.local/lib/wine || fail "이모지 수정이 이 Wine에 맞지 않음"
+            docker exec -u kakao rb-test test -s /data/kakao/.local/share/fonts/remote-browser/RemoteBrowserSansKR-Regular.otf || fail "이모지 글꼴이 없음"
             if docker exec -u dev rb-test ls /data/kakao; then fail "Claude가 카카오톡 데이터를 읽을 수 있음"; fi
             if docker exec -u kakao rb-test ls /data/dev; then fail "카카오톡이 Claude 데이터를 읽을 수 있음"; fi
           else

@@ -19,10 +19,11 @@ const softPixels = 1600 * 900
 
 // Health는 디버그 화면에 보여 주는 서버 상태다.
 type Health struct {
-	Captured  int  // 1초 동안 인코딩한 프레임
-	Drawn     int  // 1초 동안 Chrome이 화면을 새로 그린 횟수
-	CPU       int  // 서버 전체 CPU 사용률(%)
-	ChromeGPU bool // Chrome이 GPU 장치를 열고 있는지
+	Captured  int    // 1초 동안 인코딩한 프레임
+	Drawn     int    // 1초 동안 Chrome이 화면을 새로 그린 횟수
+	CPU       int    // 서버 전체 CPU 사용률(%)
+	ChromeGPU bool   // 보고 있는 화면을 GPU로 그리는지
+	DrawNote  string // 앱을 GPU로 그리지 않는 이유
 }
 
 // drawCounter는 화면이 바뀐 횟수를 센다. 한 프레임이 여러 조각으로 나뉘어
@@ -203,14 +204,15 @@ func cpuTimes(stat string) (busy, total uint64) {
 	return busy, total
 }
 
-// drawProcess는 화면을 그리는 Chrome GPU 프로세스의 /proc 경로다.
+// drawProcess는 화면을 그리는 프로세스의 /proc 경로다. Chrome으로 만든 프로그램은 GPU 프로세스가 따로 있고,
+// Windows용 앱은 스스로 그린다.
 func drawProcess(app string) string {
 	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 	for _, p := range procs {
 		if st, err := os.Stat(p); err != nil || int(st.Sys().(*syscall.Stat_t).Uid) != os.Getuid() {
 			continue // 다른 계정의 Chrome이다
 		}
-		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "--type=gpu-process") && strings.Contains(string(b), "/"+app) {
+		if b, err := os.ReadFile(p); err == nil && (strings.HasSuffix(app, ".exe") && strings.Contains(string(b), app) || strings.Contains(string(b), "--type=gpu-process") && strings.Contains(string(b), "/"+app)) {
 			return filepath.Dir(p)
 		}
 	}
@@ -325,7 +327,7 @@ func (s *Server) monitor() {
 	var busy, total uint64
 	var frames, draws, skips int64
 	quiet, moving := 0, 0 // 화면이 멈춰 있던 시간, 다시 움직인 시간(초)
-	seen, gpu, proc, ticks := 0, false, "", map[string]int{}
+	seen, gpu, note, proc, ticks := 0, false, "", "", map[string]int{}
 	for range time.Tick(time.Second) {
 		b, _ := os.ReadFile("/proc/stat")
 		nb, nt := cpuTimes(string(b))
@@ -341,18 +343,24 @@ func (s *Server) monitor() {
 			continue
 		}
 		if seen%10 == 0 {
-			p := "" // 앱은 다른 사용자로 돌아 들여다볼 수 없다
-			if s.screen.Load() == s.desktop.screen {
+			p, a := "", findApp(s.screen.Load().id) // 앱은 다른 사용자로 돌아 앱 쪽에 물어본다
+			if a == nil {
 				p = drawProcess("chrome/chrome")
 			}
 			if p != proc {
 				proc, ticks = p, map[string]int{}
 			}
-			gpu = usesGPU(proc)
+			gpu, note = usesGPU(proc), ""
+			if a != nil {
+				how, _ := a.ask("GET", "/drawing", "")
+				if gpu = how == "gpu"; how == "failed" || how == "ready" {
+					note = how
+				}
+			}
 		}
 		load := busiest(proc, ticks)
 		seen++
-		h.ChromeGPU = gpu
+		h.ChromeGPU, h.DrawNote = gpu, note
 		s.health.mu.Lock()
 		s.health.health = h
 		s.health.mu.Unlock()

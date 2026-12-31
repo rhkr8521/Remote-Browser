@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"rsc.io/qr"
+
+	"github.com/jezek/xgb/xproto"
 )
 
 func testAuthWith(cfg *Config) *Auth {
@@ -985,6 +987,98 @@ func TestWebElementsExist(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\$\('([a-z0-9-]+)'\)`).FindAllSubmatch(js, -1) {
 		if !bytes.Contains(page, []byte(`id="`+string(m[1])+`"`)) {
 			t.Errorf("index.html에 %s가 없음", m[1])
+		}
+	}
+}
+
+func TestExposed(t *testing.T) {
+	r := rect{0, 0, 100, 100}
+	for _, c := range []struct {
+		above []rect
+		want  int
+	}{
+		{nil, 10000},
+		{[]rect{{200, 0, 50, 50}}, 10000},
+		{[]rect{{-10, -10, 200, 200}}, 0},
+		{[]rect{{0, 0, 50, 100}, {50, 0, 50, 100}}, 0},
+		{[]rect{{25, 25, 50, 50}}, 7500},
+		{[]rect{{0, 0, 60, 60}, {40, 40, 60, 60}}, 10000 - 3600 - 3600 + 400},
+	} {
+		if got := exposed(r, c.above); got != c.want {
+			t.Errorf("exposed(%v) = %d, 기대 %d", c.above, got, c.want)
+		}
+	}
+}
+
+func TestArrange(t *testing.T) {
+	// 넓은 화면에서는 가려진 창들이 빈자리로 가고, 보이던 창은 그대로 있다.
+	wins := []rect{{420, 60, 380, 560}, {440, 80, 380, 560}, {400, 30, 500, 640}}
+	if top := arrange(1920, 1000, wins); top != -1 || wins[2] != (rect{400, 30, 500, 640}) {
+		t.Fatalf("%v %v", top, wins)
+	}
+	for i, r := range wins {
+		if exposed(r, wins[i+1:])*2 < r.area() || lost(r, 1920, 1000, 1) {
+			t.Errorf("%d번 창이 아직 가려짐: %v", i, wins)
+		}
+	}
+	// 좁은 화면에서는 옮기지 않고 가장 아래 창을 올린다.
+	small := []rect{{0, 0, 390, 640}, {0, 0, 390, 640}, {0, 0, 390, 640}}
+	if top := arrange(400, 700, small); top != 0 || small[0] != small[1] {
+		t.Errorf("%d %v", top, small)
+	}
+}
+
+func TestLost(t *testing.T) {
+	for r, want := range map[rect]bool{
+		{0, 0, 390, 640}: false, {-300, 10, 390, 640}: false, {1204, 10, 390, 640}: true, {-360, 10, 390, 640}: true, {1250, 10, 390, 640}: true,
+		{100, 690, 390, 640}: true, {100, -40, 390, 640}: true, {5, 5, 20, 20}: false,
+	} {
+		if got := lost(r, 1280, 712, 1); got != want {
+			t.Errorf("lost(%v) = %v", r, got)
+		}
+	}
+}
+
+func TestLostScaled(t *testing.T) { // 크게 그리는 화면에서는 같은 픽셀이 더 작게 보인다
+	if r := (rect{2440, 300, 760, 1120}); lost(r, 2560, 1440, 1) || !lost(r, 2560, 1440, 2) {
+		t.Error("배율을 따지지 않음")
+	}
+}
+
+func TestNewlyHidden(t *testing.T) {
+	big, chat := window{1, false, rect{0, 0, 500, 700}}, window{2, false, rect{10, 10, 380, 600}}
+	told := func(screen int, all ...window) (n int) {
+		was := map[xproto.Window]int{}
+		for range 10 {
+			if newlyHidden(all, was, screen) {
+				n++
+			}
+		}
+		return n
+	}
+	if told(1920*1080, big, chat) != 0 {
+		t.Error("보이는 창을 숨었다고 함")
+	}
+	if n := told(1920*1080, chat, big); n != 1 {
+		t.Errorf("덮인 창은 한 번만 알려야 함: %d", n)
+	}
+	if told(500*700, chat, big) != 0 {
+		t.Error("화면을 채운 창에 덮인 것은 알리지 않아야 함")
+	}
+	chat.hidden = true
+	if told(1920*1080, chat, big) != 1 {
+		t.Error("최소화한 창을 알리지 않음")
+	}
+	big.hidden = true
+	if told(1920*1080, chat, big) != 0 {
+		t.Error("모두 최소화하면 Chrome으로 돌아가므로 알리지 않아야 함")
+	}
+}
+
+func TestScreenDPI(t *testing.T) {
+	for in, want := range map[float64]int64{0: 96, 1: 96, 1.1: 96, 1.25: 120, 1.5: 144, 2: 192, 3: 192, -1: 96, math.NaN(): 96, math.Inf(1): 192} {
+		if got := screenDPI(in); got != want {
+			t.Errorf("screenDPI(%v) = %d, 기대 %d", in, got, want)
 		}
 	}
 }

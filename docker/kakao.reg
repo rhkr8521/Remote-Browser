@@ -2,16 +2,21 @@ Windows Registry Editor Version 5.00
 
 [HKEY_CURRENT_USER\Control Panel\Desktop]
 "FontSmoothing"="2"
-"FontSmoothingType"=dword:00000002
+"FontSmoothingType"=dword:00000001
 
 [HKEY_CURRENT_USER\Software\Wine\Fonts\Replacements]
-"Malgun Gothic"="Noto Sans CJK KR"
-"Gulim"="Noto Sans CJK KR"
-"Dotum"="Noto Sans CJK KR"
-"Segoe UI"="Noto Sans CJK KR"
+"Malgun Gothic"="Remote Browser Sans KR"
+"Gulim"="Remote Browser Sans KR"
+"Dotum"="Remote Browser Sans KR"
+"Segoe UI"="Remote Browser Sans KR"
+"Segoe UI Emoji"="Remote Browser Sans KR"
+"Segoe UI Symbol"="Remote Browser Sans KR"
 
 [HKEY_CURRENT_USER\Software\Wine\X11 Driver]
 "ShowSystray"="N"
 
 [HKEY_CURRENT_USER\Software\Wine\Explorer]
 "ShowSystray"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Wine\Uniscribe\Fallback]
+"0"="Remote Browser Sans KR"

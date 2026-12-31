@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,6 +15,7 @@ import (
 type Screen struct {
 	id, display string
 	output      string // 가상 화면의 출력 이름
+	node        string // 앱이 그릴 때 쓰는 GPU 장치. 비어 있으면 CPU로 그린다
 	w, h, hz    int
 	input       *Input
 	ime         *IME
@@ -21,6 +23,8 @@ type Screen struct {
 	wine        bool        // Wine으로 실행하는 앱. 창이 화면을 채우지 않고, 입력창에 있는지 알 수 없다
 	full        atomic.Bool // 맨 앞 창이 전체 화면인지
 	visible     atomic.Bool // 보이는 창이 있는지
+	gathering   atomic.Bool
+	dpi         atomic.Int64 // 앱을 켤 때 정한 배율. 96이 100%다. 정하지 않았으면 0
 	cursor      atomic.Pointer[cursorMsg]
 }
 
@@ -37,6 +41,22 @@ func (sc *Screen) cmd(name string, args ...string) *exec.Cmd {
 	c := exec.Command(name, args...)
 	c.Env = sc.env()
 	return c
+}
+
+// scale은 이 화면을 접속한 브라우저의 몇 배 크기로 그리는지다. 고해상도 모니터에서 글자가 또렷해진다.
+func (sc *Screen) scale() float64 {
+	if d := sc.dpi.Load(); d > 0 {
+		return float64(d) / 96
+	}
+	return 1
+}
+
+// screenDPI는 접속한 화면의 배율을 앱에 쓸 값으로 바꾼다.
+func screenDPI(ratio float64) int64 {
+	if !(ratio > 1) { // 숫자가 아닌 값도 거른다
+		return 96
+	}
+	return int64(math.Round(min(ratio, 2)*4)) * 24
 }
 
 // clean은 컨테이너를 다시 시작했을 때 남아 있는 잠금 파일을 지운다.

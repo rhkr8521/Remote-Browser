@@ -40,6 +40,7 @@ if [ $# -eq 0 ] && ! chrome-update; then
   t "Chrome 업데이트를 확인하지 못해 설치된 버전으로 시작합니다." "Could not check for Chrome updates, starting the installed version."
 fi
 
+app_groups=--clear-groups
 # 앱 하나를 전용 사용자로 실행한다: run_app <앱> <사용자> <uid> <gid> <폴더> <화면> [환경 변수...]
 run_app() {
   id=$1 user=$2 u=$3 g=$4 home=$5 display=$6
@@ -48,8 +49,8 @@ run_app() {
   install -d -o "$u" -g "$owner" -m 2710 "/run/rb-apps/$id"
   install -d -o "$owner" -g "$g" -m 2710 "/run/rb-open/$id"
   # 비밀번호 같은 설정이 넘어가지 않게 환경 변수는 필요한 것만 준다.
-  # shellcheck disable=SC2016
-  setpriv --reuid="$u" --regid="$g" --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+  # shellcheck disable=SC2016,SC2086
+  setpriv --reuid="$u" --regid="$g" $app_groups --inh-caps=-all --bounding-set=-all --no-new-privs \
     env -i -C "$home" HOME="$home" USER="$user" LOGNAME="$user" SHELL=/bin/bash APP_ID="$id" \
     PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
     LANGUAGE="${BROWSER_LANG:-ko}" DISPLAY="$display" XAUTHORITY="/run/rb-open/$id/Xauthority" XDG_RUNTIME_DIR="/tmp/runtime-$user" \
@@ -83,6 +84,16 @@ start_apps() {
     if [ "$1" = "$HOME/workspace" ]; then mkdir -p workspace; else rmdir workspace 2>/dev/null; [ -e workspace ] || ln -s "$1" workspace; fi
     if [ ! -e .config/gtk-3.0/bookmarks ]; then mkdir -p .config/gtk-3.0; echo "file://$HOME/workspace workspace" > .config/gtk-3.0/bookmarks; fi' sh "$work"
   rm -rf /run/rb-apps /run/rb-open
+  # GPU로 그리게 설정했으면 GPU 장치를 쓸 수 있는 그룹을 준다.
+  if ! off "${CHROME_GPU:-off}"; then
+    gids=
+    for node in /dev/dri/renderD*; do
+      [ -e "$node" ] || continue
+      node=$(stat -c %g "$node")
+      [ "$node" = 0 ] || gids="$gids${gids:+,}$node"
+    done
+    [ -z "$gids" ] || app_groups="--groups=$gids"
+  fi
   run_app claude dev "$uid" "$gid" "$dev" :1 WORKSPACE_DIR="$work" \
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa \
     GTK_IM_MODULE=rb GTK_IM_MODULE_FILE=/etc/remote-browser/immodules.cache RB_IM_SOCKET=/run/rb-open/claude/im.sock
@@ -91,7 +102,8 @@ start_apps() {
     kakao=$DATA_DIR/kakao
     if [ -L "$kakao" ]; then rm "$kakao"; fi
     install -d -o 64002 -g 64002 -m 700 "$kakao"
-    run_app kakao kakao 64002 64002 "$kakao" :2
+    run_app kakao kakao 64002 64002 "$kakao" :2 \
+      __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa
   fi
   export APPS_READY=1
 }

@@ -10,6 +10,7 @@ dir=$HOME/.local/lib/wine # 이미지의 /usr/lib/wine 등이 이곳을 가리�
 export WINEPREFIX="$HOME/.wine" WINEARCH=win64 WINEDEBUG=-all
 export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" LD_LIBRARY_PATH="$dir/usr/lib/x86_64-linux-gnu"
 wine=/usr/lib/wine/wine64 server=/usr/lib/wine/wineserver64
+look=1 # 글꼴이나 화면 설정을 바꾸면 올린다. 이미 설치한 곳에도 다시 적용된다
 exe="$WINEPREFIX/drive_c/Program Files/Kakao/KakaoTalk/KakaoTalk.exe"
 # 카카오톡은 처음 켤 때 시스템 언어를 따른다.
 case "${LANGUAGE:-ko}" in ko*) export LANG=ko_KR.UTF-8 LC_ALL=ko_KR.UTF-8 ;; *) export LANG=C.UTF-8 LC_ALL=C.UTF-8 ;; esac
@@ -44,6 +45,7 @@ C
   done
   mv "$work/new/usr/lib/i386-linux-gnu/wine/i386-windows" "$work/new/usr/lib/x86_64-linux-gnu/wine/" || return 1
   python3 -I /usr/local/lib/remote-browser/wine-slim.py "$work/new" || return 1
+  python3 -I /usr/local/lib/remote-browser/wine-emoji.py "$work/new" || true
   echo "$latest" > "$work/new/version"
   rm -rf "$dir"
   mkdir -p "$(dirname "$dir")"
@@ -68,12 +70,22 @@ get_kakaotalk() {
     return 1
   fi
   if [ ! -f "$WINEPREFIX/system.reg" ]; then timeout 120 "$wine" wineboot -i || return 1; fi
-  timeout 60 "$wine" regedit /S 'Z:\etc\remote-browser\kakao.reg' || return 1
   timeout 300 "$wine" "$work/setup.exe" /S || return 1
   kill_wine
   [ -f "$exe" ] || return 1
   echo "$head" > "$HOME/.kakaotalk-version"
   say "$(t "카카오톡 설치 완료" "KakaoTalk installed")"
+}
+
+# 이모지가 든 글꼴을 쓰게 하고, 전송하면 번지는 색 번짐 처리(ClearType)를 끈다.
+set_look() {
+  [ "$look" != "$(cat "$HOME/.kakaotalk-look" 2>/dev/null)" ] || return 0
+  python3 -I /usr/local/lib/remote-browser/wine-emoji.py "$dir" || true
+  mkdir -p "$HOME/.local/share/fonts"
+  ln -sfn /usr/lib/remote-browser/fonts "$HOME/.local/share/fonts/remote-browser"
+  timeout 60 "$wine" regedit /S 'Z:\etc\remote-browser\kakao.reg' || return 1
+  timeout 20 "$server" -k || true # 설정을 저장하고 끝낸다
+  echo "$look" > "$HOME/.kakaotalk-look"
 }
 
 update() {
@@ -95,6 +107,7 @@ update() {
     if [ ! -f "$exe" ]; then say "$(t "카카오톡을 설치하지 못했습니다. 인터넷 연결과 디스크 공간을 확인하세요." "Could not install KakaoTalk. Check the internet connection and disk space.")"; exit 1; fi
     say "$(t "카카오톡 업데이트를 확인하지 못해 설치된 버전으로 시작합니다." "Could not check for KakaoTalk updates, starting the installed version.")"
   fi
+  set_look || say "$(t "글꼴 설정을 적용하지 못했습니다." "Could not apply the font settings.")"
 }
 
 # 카카오톡에 Windows가 종료된다고 알려 저장할 시간을 준 뒤 끝낸다.
@@ -110,6 +123,8 @@ run() {
   sed -i '/^"KakaoTalk"=.*-bystartup/d' "$WINEPREFIX/user.reg"
   trap finish TERM INT
   cd "$HOME"
+  # 접속한 모니터의 배율로 그린다. 크게 그려야 고해상도 모니터에서 흐려지지 않는다.
+  timeout 30 "$wine" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "${APP_DPI:-96}" /f >/dev/null 2>&1 || true
   setsid "$wine" "$exe" &
   main=$!
   # 한글처럼 키보드에 없는 글자는 도우미가 넣는다.

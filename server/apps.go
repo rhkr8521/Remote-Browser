@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ type appDef struct {
 	id, name, display  string
 	update, run, again []string // 내려받기, 실행, 이미 떠 있는 앱의 창을 다시 보이기
 	scheme             string   // 웹페이지에서 이 앱으로 돌아올 때 쓰는 주소
+	draws              string   // 화면을 그리는 실행 파일
 	wine               bool     // Wine으로 실행하는 Windows용 앱
 }
 
@@ -40,10 +42,10 @@ func (a *appDef) shared(file string) string {
 var appDefs = appsFor(runtime.GOARCH)
 
 func appsFor(arch string) []*appDef {
-	list := []*appDef{{id: "claude", name: "Claude", display: ":1", scheme: "claude",
+	list := []*appDef{{id: "claude", name: "Claude", display: ":1", scheme: "claude", draws: "claude-desktop/claude-desktop",
 		update: []string{"claude-update"}, run: []string{"run-claude"}, again: []string{"claude-desktop"}}}
 	if arch == "amd64" { // Windows용 프로그램을 Wine으로 실행하므로 x64에서만 된다
-		list = append(list, &appDef{id: "kakao", name: tr("카카오톡", "KakaoTalk"), display: ":2", wine: true,
+		list = append(list, &appDef{id: "kakao", name: tr("카카오톡", "KakaoTalk"), display: ":2", wine: true, draws: "KakaoTalk.exe",
 			update: []string{"kakaotalk", "update"}, run: []string{"kakaotalk", "run"}, again: []string{"kakaotalk", "show"}})
 	}
 	return list
@@ -67,6 +69,9 @@ type appHost struct {
 	cmd   *exec.Cmd
 	quit  bool     // 사용자가 종료를 눌렀다
 	again []string // 끝나는 중에 다시 열어 달라고 했으면 그때 쓸 값
+	dpi   string   // 다음에 켤 때 쓸 화면 배율
+	node  string   // 다음에 켤 때 그리는 데 쓸 GPU 장치
+	noGPU bool     // GPU로 그려 봤지만 되지 않았다
 }
 
 func (h *appHost) get() string {
@@ -79,13 +84,14 @@ func (h *appHost) get() string {
 }
 
 // open은 앱을 시작한다. 이미 떠 있으면 그 창을 다시 보여 주거나 주소를 넘긴다.
-func (h *appHost) open(link string) {
+func (h *appHost) open(link, dpi, node string) {
 	args := []string{}
 	if link != "" {
 		args = append(args, link)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.dpi, h.node = dpi, node
 	switch h.state {
 	case "preparing":
 		return
@@ -121,18 +127,35 @@ func (h *appHost) run(args []string) {
 		set("failed", nil)
 		return
 	}
-	cmd := command(h.app.run, args)
+	h.mu.Lock()
+	dpi, node := h.dpi, h.node
+	if h.noGPU {
+		node = ""
+	}
+	h.mu.Unlock()
+	start := args
+	if node != "" && !h.app.wine { // Windows용 앱은 필요할 때 스스로 GPU를 쓴다
+		start = append(gpuFlags(node), args...)
+	}
+	cmd := command(h.app.run, start)
+	cmd.Env = append(os.Environ(), "APP_DPI="+dpi)
+	if h.app.wine && node != "" { // 가상 화면의 수직동기를 기다리면 1초에 몇 장밖에 그리지 못한다
+		cmd.Env = append(cmd.Env, "vblank_mode=0")
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if os.Getenv("DEBUG") != "" {
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	}
-	start := time.Now()
+	began := time.Now()
 	if err := cmd.Start(); err != nil {
 		log.Printf(tr("%s 실행 실패: %v", "Could not start %s: %v"), h.app.name, err)
 		set("failed", nil)
 		return
 	}
 	set("running", cmd)
+	if node != "" && !h.app.wine {
+		go h.checkGPU(cmd, node)
+	}
 	err := cmd.Wait()
 	// 앱이 데이터를 모두 저장하고 끝날 때까지 기다린다. 그 전에 다시 열면 두 개가 겹친다.
 	group := -cmd.Process.Pid
@@ -145,7 +168,7 @@ func (h *appHost) run(args []string) {
 	h.mu.Lock()
 	quit := h.quit
 	h.mu.Unlock()
-	if err != nil && !quit && time.Since(start) < 10*time.Second {
+	if err != nil && !quit && time.Since(began) < 10*time.Second {
 		set("failed", nil)
 		return
 	}
@@ -157,6 +180,50 @@ func (h *appHost) run(args []string) {
 		h.state, h.quit = "preparing", false
 		go h.run(args)
 	}
+}
+
+// checkGPU는 앱이 GPU로 그리지 못하면 CPU 방식으로 다시 켠다. 쓰던 중에 GPU 문제가 되풀이되면
+// 하던 일이 끊기지 않게 그대로 두고 다음에 켤 때부터 CPU로 그린다.
+func (h *appHost) checkGPU(cmd *exec.Cmd, node string) {
+	live := func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.cmd == cmd && !h.quit
+	}
+	ok := drawsWithGPU(h.app.name, h.app.draws, node, live)
+	if ok {
+		gpuCrashes(h.app.name, h.app.draws, func() int { return cmd.Process.Pid }, live)
+	}
+	if !live() {
+		return
+	}
+	h.mu.Lock()
+	h.noGPU = true
+	h.mu.Unlock()
+	if ok {
+		log.Printf(tr("%s의 GPU 문제가 되풀이되어 다음에 켤 때부터 CPU로 그립니다", "The GPU keeps failing in %s, it will be drawn with the CPU from the next start"), h.app.name)
+		return
+	}
+	log.Printf(tr("%s 앱이 GPU로 그리지 못해 CPU 방식으로 다시 시작합니다", "%s could not draw with the GPU, restarting with the CPU"), h.app.name)
+	h.stop()
+	h.mu.Lock()
+	h.again = []string{}
+	h.mu.Unlock()
+}
+
+// drawing은 앱이 지금 무엇으로 그리는지 알려 준다. 앱은 다른 사용자라 서버가 직접 볼 수 없다.
+func (h *appHost) drawing() string {
+	h.mu.Lock()
+	failed, node := h.noGPU, h.node
+	h.mu.Unlock()
+	if usesGPU(drawProcess(h.app.draws)) {
+		return "gpu"
+	} else if failed {
+		return "failed"
+	} else if h.app.wine && node != "" {
+		return "ready"
+	}
+	return "cpu"
 }
 
 func (h *appHost) stop() {
@@ -192,8 +259,9 @@ func runAppHost(id string) {
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, h.get()) })
 	mux.HandleFunc("POST /open", func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
-		h.open(string(b))
+		h.open(string(b), r.FormValue("dpi"), r.FormValue("node"))
 	})
+	mux.HandleFunc("GET /drawing", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, h.drawing()) })
 	mux.HandleFunc("POST /stop", func(http.ResponseWriter, *http.Request) { h.stop() })
 	log.Fatal(http.Serve(ln, mux))
 }
@@ -289,7 +357,7 @@ func (s *Server) listenOpen(a *appDef) {
 			line, _ := bufio.NewReaderSize(c, 16<<10).ReadString('\n')
 			link, app, ok := checkLink(line, a.scheme)
 			if ok && app {
-				ok = s.openApp(a, link) == nil
+				ok = s.openApp(a, link, 1) == nil
 			} else if ok {
 				s.desktop.openChrome(link)
 				s.show(s.desktop.screen)
@@ -304,16 +372,26 @@ func (s *Server) listenOpen(a *appDef) {
 }
 
 // openApp은 앱을 띄운다. 화면은 앱의 창이 나타난 뒤에 넘어간다(onWindows).
-func (s *Server) openApp(a *appDef, link string) error {
+func (s *Server) openApp(a *appDef, link string, ratio float64) error {
 	s.appMu.Lock()
 	defer s.appMu.Unlock()
+	state, _ := a.ask("GET", "/state", "")
+	dpi := int64(96)
+	if a.wine {
+		dpi = screenDPI(ratio)
+	}
 	sc := s.apps[a.id]
 	if sc == nil {
 		var err error
 		s.resize.Lock()
-		w, h := s.screen.Load().w, s.screen.Load().h // 앱이 지금 화면의 가운데에 창을 띄우게 한다
+		k := float64(dpi) / 96
+		w, h := fitSize(int(float64(s.wantW)*k), int(float64(s.wantH)*k), maxW*maxH) // 앱이 지금 화면의 가운데에 창을 띄우게 한다
 		s.resize.Unlock()
-		sc, err = s.desktop.startAppScreen(a, w, h)
+		sc, err = s.desktop.startAppScreen(a, w, h, func() {
+			if s.screen.Load() == s.appScreen(a.id) {
+				s.broadcast(map[string]any{"t": "hidden", "app": a.id})
+			}
+		})
 		if err == nil {
 			err = s.watch(sc)
 		}
@@ -321,22 +399,35 @@ func (s *Server) openApp(a *appDef, link string) error {
 			log.Printf(tr("앱 화면을 만들 수 없습니다: %v", "Could not create the app screen: %v"), err)
 			return err
 		}
+		s.resize.Lock()
 		if s.apps == nil {
 			s.apps = map[string]*Screen{}
 		}
 		s.apps[a.id] = sc
+		s.resize.Unlock()
+	}
+	if state != "running" && state != "preparing" { // 배율은 앱을 켤 때만 바꿀 수 있다
+		sc.dpi.Store(dpi)
 	}
 	s.wantApp.Store(sc)
-	state, _ := a.ask("GET", "/state", "")
-	if _, err := a.ask("POST", "/open", link); err != nil {
+	if _, err := a.ask("POST", fmt.Sprintf("/open?dpi=%d&node=%s", sc.dpi.Load(), url.QueryEscape(sc.node)), link); err != nil {
 		log.Printf(tr("앱을 열 수 없습니다: %v", "Could not open the app: %v"), err)
 		return err
 	}
-	if state == "running" && sc.visible.Load() { // 끝나는 중이면 새 창이 뜰 때까지 기다린다
-		s.wantApp.Store(nil)
-		s.show(sc)
+	if state == "running" {
+		if sc.visible.Load() { // 끝나는 중이면 새 창이 뜰 때까지 기다린다
+			s.wantApp.Store(nil)
+			s.show(sc)
+		}
+		go sc.gather()
 	}
 	return nil
+}
+
+func (s *Server) appScreen(id string) *Screen {
+	s.resize.Lock()
+	defer s.resize.Unlock()
+	return s.apps[id]
 }
 
 // onWindows는 앱의 창이 나타나면 앱 화면으로, 모두 닫히거나 최소화되면 Chrome으로 바꾼다.
@@ -431,7 +522,9 @@ func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 		s.show(s.desktop.screen)
 		go s.desktop.openChrome("")
 	case app != nil && s.cfg.Apps && action == "open":
-		err = s.openApp(app, "")
+		var ask struct{ Scale float64 } // 접속한 모니터의 배율
+		json.NewDecoder(io.LimitReader(r.Body, 1000)).Decode(&ask)
+		err = s.openApp(app, "", ask.Scale)
 	case app != nil && s.cfg.Apps && action == "stop":
 		s.wantApp.Store(nil)
 		_, err = app.ask("POST", "/stop", "")

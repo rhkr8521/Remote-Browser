@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -496,7 +497,8 @@ func (s *Server) setSize(w, h int) {
 // 그대로 두고 보내는 영상만 줄인다. resize를 잡고 불러야 한다.
 func (s *Server) applySize() {
 	d := s.screen.Load()
-	w, h := fitSize(s.wantW, s.wantH, maxW*maxH)
+	k := d.scale()
+	w, h := fitSize(int(float64(s.wantW)*k), int(float64(s.wantH)*k), maxW*maxH)
 	if s.shrunk {
 		w, h = fitSize(w, h, s.limit.pixels)
 	}
@@ -530,6 +532,7 @@ func (s *Server) stat() map[string]any {
 	hz, limited := s.screen.Load().hz, s.screen.Load().hz < s.cfg.FPS || s.outW < min(maxW, s.wantW)&^1
 	s.resize.Unlock()
 	drawGPU, drawNote := s.desktop.drawInfo()
+	drawNote = cmp.Or(h.DrawNote, drawNote)
 	return map[string]any{"t": "stat", "kbps": s.stream.targetKbps(), "enc": enc.Name, "hw": enc.Hardware, "encGPU": enc.maker(), "gpuNote": s.stream.profile.GPUNote,
 		"captured": h.Captured, "drawn": h.Drawn, "hz": hz, "cpu": h.CPU, "chromeGPU": h.ChromeGPU, "drawGPU": drawGPU, "drawNote": drawNote, "limited": limited}
 }

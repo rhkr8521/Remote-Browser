@@ -16,6 +16,17 @@ RUN go mod download
 COPY server/ ./
 RUN go vet ./... && go test ./... && go build -trimpath -ldflags="-s -w" -o /remote-browser .
 
+# 카카오톡이 이모지를 그릴 수 있게 한글 글꼴에 이모지를 합친다 (x64만)
+FROM debian:trixie-slim AS fonts
+COPY docker/emoji-font.py /
+RUN set -e; mkdir /fonts; if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      apt-get update; apt-get install -y --no-install-recommends ca-certificates curl python3-fonttools fonts-noto-cjk; \
+      from=https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notoemoji; \
+      curl -fsSL --retry 3 -o /emoji.ttf "$from/NotoEmoji%5Bwght%5D.ttf"; curl -fsSL --retry 3 -o /fonts/OFL.txt "$from/OFL.txt"; \
+      echo "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551  /emoji.ttf" | sha256sum -c; \
+      echo "500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b  /fonts/OFL.txt" | sha256sum -c; \
+      python3 -I /emoji-font.py /emoji.ttf /fonts; chmod 644 /fonts/*; fi
+
 FROM debian:trixie-slim AS base
 # Chrome은 이미지에 넣지 않는다. 필요한 라이브러리만 남기고, 본체는 첫 실행 때 받는다.
 # Intel GPU는 세대에 따라 인코딩에 non-free 드라이버나 i965가 필요하다.
@@ -58,11 +69,12 @@ COPY docker/claude-update.sh /usr/local/bin/claude-update
 COPY docker/run-claude.sh /usr/local/bin/run-claude
 COPY docker/claude-desktop.sh /usr/local/bin/claude-desktop
 COPY docker/kakaotalk.sh /usr/local/bin/kakaotalk
-COPY docker/wine-slim.py /usr/local/lib/remote-browser/wine-slim.py
+COPY docker/wine-slim.py docker/wine-emoji.py /usr/local/lib/remote-browser/
 COPY docker/xdg-open.sh /usr/local/bin/xdg-open
 COPY docker/entrypoint.sh /entrypoint.sh
 COPY --from=build /ko_KR.utf8 /usr/lib/locale/ko_KR.utf8
 COPY --from=build /im-rb.so /wine/ /usr/lib/remote-browser/
+COPY --from=fonts /fonts /usr/lib/remote-browser/fonts
 COPY --from=build /remote-browser /usr/local/bin/remote-browser
 
 ENV DISPLAY=:0 DATA_DIR=/data PORT=8080 GST_REGISTRY_FORK=no

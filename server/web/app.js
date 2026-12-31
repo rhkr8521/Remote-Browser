@@ -5,13 +5,13 @@ document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
   user: '아이디', password: '비밀번호', code: '인증 앱의 6자리 번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
   apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
-    wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
+    wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, hidden: (n) => `숨은 창이 있습니다. 메뉴에서 ${n}을 누르면 모두 나옵니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
   wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, blocked: (ip) => `로그인을 여러 번 틀려 이 주소(${ip})가 차단됐습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${ip}`, wrongCode: (n) => `인증 번호가 맞지 않습니다. 앱에 새로 나온 번호를 넣으세요.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, locked: (k) => `인증 번호를 여러 번 틀려 이 계정이 잠겼습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${k}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
-    play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
+    play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: '화면 그리기', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
     drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본', relayed: '중계(TURN)',
     note: { none: 'GPU를 찾지 못함', unsupported: '이 GPU로는 인코딩할 수 없음', 'nvidia-toolkit': 'NVIDIA를 쓰려면 서버에서 sudo remote-browser nvidia 실행', 'nvidia-reboot': 'NVIDIA를 쓰려면 서버 재부팅 필요', 'nvidia-driver': 'NVIDIA 드라이버를 읽지 못함', 'nvidia-unsupported': 'NVIDIA 드라이버가 이 카드를 지원하지 않음', 'nvidia-error': 'NVIDIA 연결 실패, 서버에서 sudo remote-browser nvidia로 원인 확인', slow: (n) => `GPU가 1080p ${n} fps로 느려서 CPU 사용` },
-    gfxNote: { off: '서버에서 sudo remote-browser gpu on으로 켤 수 있음', nodevice: '쓸 수 있는 Intel/AMD GPU가 없음', failed: 'GPU로 그리지 못해 CPU로 전환됨' },
+    gfxNote: { off: '서버에서 sudo remote-browser gpu on으로 켤 수 있음', nodevice: '쓸 수 있는 Intel/AMD GPU가 없음', failed: 'GPU로 그리지 못해 CPU로 전환됨', ready: '지금 화면은 GPU를 쓰지 않음 (앱이 필요할 때 씀)' },
     limited: '서버 속도에 맞춰 영상 해상도나 프레임을 낮춤', full: '없음',
   },
   f: {
@@ -29,13 +29,13 @@ const T = ko ? {
 } : {
   user: 'Username', password: 'Password', code: '6-digit code from your app', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
   apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'Viewing', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
-    wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
+    wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, hidden: (n) => `Some windows are hidden. Choose ${n} in the menu to show them all.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
   wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, blocked: (ip) => `This address (${ip}) is blocked after too many wrong logins. Unblock it on the server: sudo remote-browser unblock ${ip}`, wrongCode: (n) => `That code is not correct. Enter the newest code from your app.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, locked: (k) => `This account is locked after too many wrong codes. Unlock it on the server: sudo remote-browser unblock ${k}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
-    play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
+    play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Drawing', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
     drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original', relayed: 'relayed (TURN)',
     note: { none: 'no GPU found', unsupported: 'this GPU cannot encode', 'nvidia-toolkit': 'to use NVIDIA, run sudo remote-browser nvidia on the server', 'nvidia-reboot': 'reboot the server to use NVIDIA', 'nvidia-driver': 'cannot read the NVIDIA driver', 'nvidia-unsupported': 'the NVIDIA driver does not support this card', 'nvidia-error': 'NVIDIA failed, run sudo remote-browser nvidia on the server to see why', slow: (n) => `GPU too slow: ${n} fps at 1080p` },
-    gfxNote: { off: 'enable on the server with sudo remote-browser gpu on', nodevice: 'no usable Intel/AMD GPU', failed: 'GPU drawing failed, switched to CPU' },
+    gfxNote: { off: 'enable on the server with sudo remote-browser gpu on', nodevice: 'no usable Intel/AMD GPU', failed: 'GPU drawing failed, switched to CPU', ready: 'this view does not use the GPU (the app uses it when needed)' },
     limited: 'Video resolution or frame rate lowered to match server speed', full: 'None',
   },
   f: {
@@ -203,6 +203,7 @@ async function onMessage(m) {
   else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
   else if (m.t === 'clip') setClipboard(m.s);
   else if (m.t === 'ime') { remoteIme = m.on; imeLive = m.live; if (remoteIme) keys.classList.remove('floating'); remoteFocus(m.on && !m.live); }
+  else if (m.t === 'hidden') hiddenWindows(m.app);
   else if (m.t === 'gone') { chromeGone = m.on; showGone(); }
   else if (m.t === 'app') { appId = m.id; showGone(); document.title = T.names[m.id] || m.id; waitApp(null); }
   else if (m.t === 'stat') server = m;
@@ -621,7 +622,7 @@ async function getApps() {
   try { const r = await fetch('api/apps'); if (r.ok) return (await r.json()).map((a) => ({ ...a, name: T.names[a.id] || a.name })); } catch { /* 서버가 아직 꺼져 있음 */ }
   return [];
 }
-const act = (a, what) => fetch(`api/apps/${a.id}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.ok, () => false);
+const act = (a, what) => fetch(`api/apps/${a.id}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scale: devicePixelRatio }) }).then((r) => r.ok, () => false);
 let toastTimer, waitTimer;
 function toast(t, ms) {
   clearTimeout(toastTimer);
@@ -629,6 +630,12 @@ function toast(t, ms) {
   if (ms) toastTimer = setTimeout(() => toast(''), ms);
 }
 // 앱의 창이 나타나면 서버가 화면을 바꾸고 알려 준다. 그때까지 상태를 보여 준다.
+let hiddenAt = -1e9;
+function hiddenWindows(id) { // 최소화하거나 덮여서 안 보이는 창이 생겼다. 자주 알리면 거슬린다
+  if (performance.now() - hiddenAt < 60000 || $('toast').textContent) return;
+  hiddenAt = performance.now();
+  toast(T.apps.hidden(T.names[id]), 6000);
+}
 function waitApp(a) {
   clearInterval(waitTimer);
   toast('');
@@ -642,8 +649,8 @@ function waitApp(a) {
 async function openApp(a) {
   togglePanel(false);
   keys.focus();
-  if (a.active && a.id !== 'chrome') return;
-  if (a.id !== 'chrome') waitApp(a);
+  if (a.active && a.id === 'claude') return; // 창이 하나뿐이다
+  if (a.id !== 'chrome' && !a.active) waitApp(a); // 보는 중이면 숨은 창을 모두 꺼낸다
   if (!await act(a, 'open')) { waitApp(null); toast(T.apps.error(a.name), 8000); }
 }
 let appsTimer;
