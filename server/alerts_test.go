@@ -75,7 +75,7 @@ func TestAlerts(t *testing.T) {
 		{10 * time.Second, none, 0, 0},
 	} {
 		now = now.Add(c.after)
-		if gone := a.miss(c.wins, true, w, h, 1); len(gone) > 0 {
+		if gone := a.note(c.wins, true); len(gone) > 0 {
 			t.Errorf("%d번째: 알림으로 친 창을 놓쳤다고 함", i)
 		}
 		got := 0
@@ -88,15 +88,42 @@ func TestAlerts(t *testing.T) {
 			t.Errorf("%d번째: %v", i, got)
 		}
 	}
-	middle := map[xproto.Window]rect{7: {600, 400, 300, 100}}
+}
+
+// 아무도 보지 않는 동안 새로 뜬 창은 자리가 어디든 알리고, 보는 동안 뜬 창과 크기가 다른 창은 알리지 않는다.
+func TestFresh(t *testing.T) {
+	const w, h = 1280, 712
+	a, now := newAlertWatch(), time.Unix(1000, 0)
+	main := rect{445, 36, 390, 640}
+	menu, middle, tall, tiny := rect{500, 200, 200, 200}, rect{5, 60, 300, 100}, rect{600, 20, 380, 500}, rect{10, 10, 60, 24}
 	for i, c := range []struct {
-		wins map[xproto.Window]rect
-		want int
-	}{{middle, 0}, {middle, 0}, {none, 1}, {none, 0}} {
-		if gone := a.miss(c.wins, true, w, h, 1); len(gone) != c.want {
-			t.Errorf("놓친 창 %d번째: %v", i, gone)
+		wins    map[xproto.Window]rect
+		resting bool
+		want    bool
+		gone    int
+	}{
+		{map[xproto.Window]rect{1: main, 2: menu}, false, false, 0},
+		{map[xproto.Window]rect{1: main, 2: menu}, true, false, 0}, // 보는 동안 뜬 메뉴
+		{map[xproto.Window]rect{1: main, 3: middle}, true, false, 0},
+		{map[xproto.Window]rect{1: main, 3: middle}, true, true, 0},
+		{map[xproto.Window]rect{1: main, 4: tall, 5: tiny}, true, false, 0},
+		{map[xproto.Window]rect{1: main, 4: tall, 5: tiny}, true, false, 0},
+		{map[xproto.Window]rect{1: main}, true, false, 2},
+		{map[xproto.Window]rect{1: main, 6: middle}, false, false, 0}, // 보는 동안에는 구석의 창만
+		{map[xproto.Window]rect{1: main, 6: middle}, false, false, 0},
+	} {
+		now = now.Add(10 * time.Second)
+		if gone := a.note(c.wins, c.resting); len(gone) != c.gone {
+			t.Errorf("%d번째: 놓친 창 %v", i, gone)
 		}
-		a.check(now, c.wins, w, h, 1, func(rect) *image.RGBA { return nil })
+		pic := func(rect) *image.RGBA {
+			p := image.NewRGBA(image.Rect(0, 0, 2, 2))
+			p.Pix[5] = 9
+			return p
+		}
+		if got, _ := a.check(now, c.wins, w, h, 1, pic); got != c.want {
+			t.Errorf("%d번째: %v", i, got)
+		}
 	}
 }
 

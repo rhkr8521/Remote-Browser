@@ -33,7 +33,8 @@ func isToast(r rect, w, h int, scale float64) bool {
 // alertWatch는 떠 있는 창을 기억한다. seen은 한 번이라도 알림 창으로 본 창이다.
 type alertWatch struct {
 	seen   map[xproto.Window]bool
-	small  map[xproto.Window]rect
+	old    map[xproto.Window]bool // 누가 앱을 보는 동안에도 떠 있던 창
+	fresh  map[xproto.Window]rect // 아무도 보지 않는 동안 새로 뜬 창
 	toasts map[xproto.Window]*toast
 	last   time.Time
 	missed int
@@ -47,7 +48,7 @@ type toast struct {
 }
 
 func newAlertWatch() *alertWatch {
-	return &alertWatch{seen: map[xproto.Window]bool{}, small: map[xproto.Window]rect{}, toasts: map[xproto.Window]*toast{}}
+	return &alertWatch{seen: map[xproto.Window]bool{}, old: map[xproto.Window]bool{}, fresh: map[xproto.Window]rect{}, toasts: map[xproto.Window]*toast{}}
 }
 
 // check는 알릴 메시지가 있는지 보고 알림 창의 사진을 돌려준다. 창이 미끄러지거나 그려지는 동안을 피해, 자리와
@@ -57,7 +58,8 @@ func (a *alertWatch) check(now time.Time, wins map[xproto.Window]rect, w, h int,
 	free := now.Sub(a.last) >= gap
 	for _, id := range slices.Sorted(maps.Keys(wins)) {
 		r := wins[id]
-		if !isToast(r, w, h, scale) {
+		// 아무도 보지 않는데 저절로 뜬 창이면 자리가 어디든 알림이다
+		if _, ok := a.fresh[id]; !isToast(r, w, h, scale) && !(ok && toastSized(r, scale)) {
 			continue
 		}
 		a.seen[id] = true
@@ -135,7 +137,11 @@ func (m *wm) photo(r rect, w, h int) *image.RGBA {
 	if r.w <= 0 || r.h <= 0 {
 		return nil
 	}
-	got, err := xproto.GetImage(m.x, xproto.ImageFormatZPixmap, xproto.Drawable(m.root), int16(r.x), int16(r.y), uint16(r.w), uint16(r.h), ^uint32(0)).Reply()
+	return m.read(xproto.Drawable(m.root), r)
+}
+
+func (m *wm) read(from xproto.Drawable, r rect) *image.RGBA {
+	got, err := xproto.GetImage(m.x, xproto.ImageFormatZPixmap, from, int16(r.x), int16(r.y), uint16(r.w), uint16(r.h), ^uint32(0)).Reply()
 	if err != nil || len(got.Data) < r.w*r.h*4 {
 		return nil
 	}
@@ -164,21 +170,35 @@ func card(p *image.RGBA) []byte {
 	return b.Bytes()
 }
 
-// miss는 아무도 앱을 보지 않을 때 떴다가 사라진 작은 창을 끝내 알림으로 치지 않았으면 크기와 자리를 기록에
-// 남긴다. 카카오톡이 알림 창의 모양을 바꿔 알림이 오지 않게 되면 이것으로 알아낸다. check보다 먼저 부른다.
-func (a *alertWatch) miss(wins map[xproto.Window]rect, resting bool, w, h int, scale float64) (gone []rect) {
-	for id, r := range a.small {
+// toastSized는 대화창이나 도움말이 아니라 알림 창만 한 크기인지 본다.
+func toastSized(r rect, scale float64) bool {
+	at := func(v float64) int { return int(v * scale) }
+	return r.w >= at(150) && r.w <= at(600) && r.h >= at(40) && r.h <= at(400) && r.w > r.h/2
+}
+
+// note는 아무도 앱을 보지 않는 동안 새로 뜬 창을 적어 두고, 끝내 알림으로 치지 않은 채 사라진 창을 돌려준다.
+// 카카오톡이 알림 창의 모양을 바꿔 알림이 오지 않게 되면 이것으로 알아낸다. check보다 먼저 부른다.
+func (a *alertWatch) note(wins map[xproto.Window]rect, resting bool) (gone []rect) {
+	for id, r := range a.fresh {
 		if _, ok := wins[id]; !ok {
-			delete(a.small, id)
-			if !a.seen[id] && a.missed < 10 {
+			delete(a.fresh, id)
+			if !a.seen[id] && a.missed < 20 {
 				a.missed++
 				gone = append(gone, r)
 			}
 		}
 	}
+	for id := range a.old {
+		if _, ok := wins[id]; !ok {
+			delete(a.old, id)
+		}
+	}
 	for id, r := range wins {
-		if resting && r.w >= int(120*scale) && r.h >= int(40*scale) && r.w*2 <= w && r.h*2 <= h {
-			a.small[id] = r
+		if !resting {
+			a.old[id] = true
+			delete(a.fresh, id)
+		} else if !a.old[id] && r.w >= 40 && r.h >= 20 {
+			a.fresh[id] = r
 		}
 	}
 	return gone
@@ -279,6 +299,9 @@ func (f *focusRest) set(display string, on bool) {
 			f.from = xproto.Window(a[0])
 		}
 		xproto.SetInputFocusChecked(f.m.x, xproto.InputFocusPointerRoot, f.win, xproto.TimeCurrentTime).Check()
+		if w, h, err := f.m.size(); err == nil { // 목록 위에 있으면 그 줄의 색이 달라지므로 빈 곳으로 치운다
+			xproto.WarpPointer(f.m.x, 0, f.m.root, 0, 0, 0, 0, int16(w-1), int16(h-1))
+		}
 		return
 	}
 	now, err := xproto.GetInputFocus(f.m.x).Reply()
@@ -295,8 +318,12 @@ func (f *focusRest) set(display string, on bool) {
 // looks는 이 사람이 원격 화면을 보고 있는지와 알림을 켰는지 적어 둔다.
 func (c *Client) looks(looking, alerts bool) {
 	c.srv.mu.Lock()
+	turned := c.alerts != alerts
 	c.away, c.alerts = !looking, alerts
 	c.srv.mu.Unlock()
+	if turned && alerts {
+		log.Print(tr("새 메시지 알림을 켠 브라우저가 연결되었습니다", "a browser with message alerts on is connected"))
+	}
 	c.srv.rest()
 }
 
@@ -326,7 +353,7 @@ func (s *Server) rest() {
 // alert는 알림을 켠 사람 가운데 지금 앱을 보고 있지 않은 사람에게 알린다.
 func (s *Server) alert(a *appDef, pic []byte) {
 	shown := s.screen.Load().id == a.id
-	n := 0
+	n, looking := 0, 0
 	msg := map[string]any{"t": "alert", "app": a.id}
 	if len(pic) > 0 {
 		msg["img"] = base64.StdEncoding.EncodeToString(pic)
@@ -336,9 +363,18 @@ func (s *Server) alert(a *appDef, pic []byte) {
 		if c.alerts && (c.away || !shown) {
 			c.push(msg)
 			n++
+		} else if c.alerts {
+			looking++
 		}
 	}
+	note := n == 0 && looking > 0 && time.Since(s.alertNote) > 10*time.Minute
+	if note {
+		s.alertNote = time.Now()
+	}
 	s.mu.Unlock()
+	if note {
+		log.Printf(tr("%s: 알림 창이 떴지만, 알림을 켠 사람이 화면을 보고 있어 보내지 않았습니다", "%s: an alert appeared but was not sent because everyone with alerts on is looking at it"), a.name)
+	}
 	if n > 0 && len(pic) > 0 {
 		log.Printf(tr("%s: 새 알림을 브라우저 %d곳에 보냈습니다", "%s: sent a new alert to %d browser(s)"), a.name, n)
 	} else if n > 0 {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/composite"
 	"github.com/jezek/xgb/xproto"
 )
 
@@ -268,7 +269,12 @@ func (sc *Screen) tendWindows(on func(what string, pic []byte)) error {
 	go func() {
 		defer m.x.Close()
 		known, covered, away, w, h := map[xproto.Window]bool{}, map[xproto.Window]int{}, map[xproto.Window]rect{}, 0, 0
-		alerts := newAlertWatch()
+		alerts, list := newAlertWatch(), unread{}
+		listed := composite.Init(m.x) == nil
+		if listed {
+			_, err := composite.QueryVersion(m.x, 0, 4).Reply()
+			listed = err == nil
+		}
 		for range time.Tick(250 * time.Millisecond) {
 			fw, fh, err := m.size()
 			if err != nil {
@@ -310,10 +316,16 @@ func (sc *Screen) tendWindows(on func(what string, pic []byte)) error {
 				on("hidden", nil)
 			}
 			small := m.shown("kakaotalk.exe")
-			for _, r := range alerts.miss(small, sc.focus.resting(), w, h, sc.scale()) {
+			for _, r := range alerts.note(small, sc.focus.resting()) {
 				log.Printf(tr("카카오톡: 새 메시지 알림으로 치지 않은 창 (크기 %dx%d, 위치 %d,%d, 화면 %dx%d)", "KakaoTalk: window not treated as a message alert (size %dx%d, position %d,%d, screen %dx%d)"), r.w, r.h, r.x, r.y, w, h)
 			}
-			if found, pic := alerts.check(time.Now(), small, w, h, sc.scale(), func(r rect) *image.RGBA { return m.photo(r, w, h) }); found {
+			found, pic := alerts.check(time.Now(), small, w, h, sc.scale(), func(r rect) *image.RGBA { return m.photo(r, w, h) })
+			if listed { // 알림 창이 뜬 메시지는 목록에서 다시 알리지 않는다
+				if more, row := list.watch(m, sc.focus.resting(), time.Now(), sc.scale()); more && !found && time.Since(alerts.last) > 4*time.Second {
+					found, pic = true, row
+				}
+			}
+			if found {
 				on("alert", card(pic))
 			}
 		}

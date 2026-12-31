@@ -40,11 +40,12 @@ type Server struct {
 
 	chromeGone atomic.Bool // 보이는 Chrome 창이 없다(닫았거나 최소화했다)
 
-	mu      sync.Mutex
-	clients map[*Client]struct{}
-	last    *Client // 마지막으로 조작한 사람
-	drawn   drawCounter
-	health  Monitor
+	mu        sync.Mutex
+	clients   map[*Client]struct{}
+	last      *Client // 마지막으로 조작한 사람
+	drawn     drawCounter
+	alertNote time.Time // 알림을 보내지 않은 까닭을 마지막으로 기록한 때
+	health    Monitor
 
 	resize             sync.Mutex // 아래 값과 화면 크기를 지킨다
 	limit              *limiter

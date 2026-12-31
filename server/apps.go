@@ -168,6 +168,7 @@ func (h *appHost) run(args []string) {
 		set("failed", nil)
 		return
 	}
+	log.Printf(tr("%s 실행됨", "%s started"), h.app.name)
 	set("running", cmd)
 	if node != "" && !h.app.wine {
 		go h.checkGPU(cmd, node)

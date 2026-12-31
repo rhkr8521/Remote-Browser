@@ -23,7 +23,7 @@ const T = ko ? {
   },
   names: { chrome: 'Chrome', claude: 'Claude', kakao: '카카오톡' },
   menu: '메뉴', keyboard: '키보드', appsTitle: '앱', hintMouse: '마우스를 오른쪽 아래 구석으로 가져가면 메뉴 단추가 나옵니다.', hintTouch: '이 손잡이를 누르면 메뉴가 열립니다. 화면을 건드리면 잠깐 나타납니다.',
-  alerts: { on: '새 메시지 알림 켜기', off: '새 메시지 알림 끄기', text: '새 메시지가 왔습니다.', done: '알림을 켰습니다. 다른 탭이나 창을 보고 있을 때 새 메시지가 오면 알려 드립니다. 이 탭은 열어 두세요.', stopped: '알림을 껐습니다.',
+  alerts: { on: '새 메시지 알림 켜기', off: '새 메시지 알림 끄기', text: '새 메시지가 왔습니다.', done: '알림을 켰습니다. 다른 탭이나 창을 보고 있을 때 새 메시지가 오면 알려 드립니다. 이 탭은 열어 두세요. 방금 시험 알림을 보냈습니다. 보이지 않으면 이 기기의 설정에서 브라우저 알림이 꺼져 있거나 방해 금지 모드인지 확인해 주세요.', sample: '새 메시지가 오면 이렇게 알려 드립니다.', stopped: '알림을 껐습니다.',
     https: '알림은 https 주소로 접속해야 쓸 수 있습니다.', none: '이 브라우저는 알림을 지원하지 않습니다.', denied: '브라우저가 알림을 막고 있습니다. 주소창 옆의 사이트 설정에서 알림을 허용한 뒤 다시 켜 주세요.' },
   desk: { folder: '받은 파일 폴더 열기', none: '지울 받은 파일이 없습니다', clear: (n, s) => `받은 파일 모두 지우기 (${n}개, ${s})`,
     ask: (n, s) => `서버에 남은 받은 파일 ${n}개(${s})를 지울까요? 내 PC에 받은 파일은 그대로 있습니다. 대화방에서 다시 열려면 새로 받아야 하며, 보관 기간이 지난 파일은 다시 받을 수 없습니다.`,
@@ -54,7 +54,7 @@ const T = ko ? {
   },
   names: { chrome: 'Chrome', claude: 'Claude', kakao: 'KakaoTalk' },
   menu: 'Menu', keyboard: 'Keyboard', appsTitle: 'Apps', hintMouse: 'Move the mouse to the bottom right corner to show the menu button.', hintTouch: 'Tap this handle to open the menu. It appears for a moment when you touch the screen.',
-  alerts: { on: 'Turn on message alerts', off: 'Turn off message alerts', text: 'You have a new message.', done: 'Alerts are on. You will be notified of new messages while you are in another tab or window. Keep this tab open.', stopped: 'Alerts are off.',
+  alerts: { on: 'Turn on message alerts', off: 'Turn off message alerts', text: 'You have a new message.', done: 'Alerts are on. You will be notified of new messages while you are in another tab or window. Keep this tab open. A test notification was just sent. If you do not see it, check that this device allows notifications from your browser and is not in do-not-disturb mode.', sample: 'New messages will show up like this.', stopped: 'Alerts are off.',
     https: 'Alerts only work over https.', none: 'This browser does not support notifications.', denied: 'Your browser is blocking notifications. Allow them in the site settings next to the address bar, then turn alerts on again.' },
   desk: { folder: 'Open received files', none: 'No received files to delete', clear: (n, s) => `Delete all received files (${n}, ${s})`,
     ask: (n, s) => `Delete the ${n} received files (${s}) left on the server? Files already on your device stay. To open them in a chat again you must download them again, and expired files cannot be downloaded.`,
@@ -754,12 +754,17 @@ async function setAlerts(on) {
   localStorage.setItem('alerts', on ? '1' : '0');
   readyAlerts();
   sendLook();
-  toast(on ? T.alerts.done : T.alerts.stopped, 8000);
+  toast(on ? T.alerts.done : T.alerts.stopped, on ? 15000 : 8000);
+  if (on) notify('kakao', { body: T.alerts.sample, tag: 'sample' });
 }
 async function showAlert(id, img) { // img는 카카오톡 알림 창의 사진. 보낸 사람과 내용이 들어 있다
   if (!alertsOn()) return;
-  const how = { body: T.alerts.text, icon: `icons/${id}.png`, tag: id, renotify: true, data: id };
+  const how = { body: T.alerts.text, tag: id, renotify: true };
   if (img) how.image = `data:image/png;base64,${img}`;
+  notify(id, how);
+}
+async function notify(id, how) {
+  Object.assign(how, { icon: `icons/${id}.png`, data: id });
   const reg = await worker;
   if (reg) return reg.showNotification(T.names[id], how);
   const n = new Notification(T.names[id], how);
