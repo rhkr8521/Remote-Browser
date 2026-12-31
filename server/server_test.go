@@ -874,10 +874,25 @@ func TestGateRoutes(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
+	// 통로마다 따로 처리되므로, 주인의 이름이 등록된 것을 보고 나서 가로채기를 시도한다.
+	registered := func(ufrag string) {
+		t.Helper()
+		for range 250 {
+			sb.mu.Lock()
+			ok := sb.ufrags[ufrag] != nil
+			sb.mu.Unlock()
+			if ok {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("%s 이름이 등록되지 않음", ufrag)
+	}
 	conns[ownerUID].announce("v=0\r\na=ice-ufrag:own\r\n")
-	conns[firstUID].announce("v=0\r\na=ice-ufrag:kim\r\n")
+	registered("own")
 	conns[firstUID].announce("v=0\r\na=ice-ufrag:own\r\n") // 남의 이름은 가로챌 수 없다
-	time.Sleep(100 * time.Millisecond)
+	conns[firstUID].announce("v=0\r\na=ice-ufrag:kim\r\n") // 같은 통로는 순서대로 처리된다
+	registered("kim")
 	for uid, ufrag := range map[int]string{ownerUID: "own", firstUID: "kim"} {
 		c, err := net.DialUDP("udp4", nil, udp.LocalAddr().(*net.UDPAddr))
 		if err != nil {
@@ -892,6 +907,12 @@ func TestGateRoutes(t *testing.T) {
 		c.Write([]byte("media"))
 		b := make([]byte, 100)
 		for _, want := range []string{string(stun), "media"} {
+			for i := 0; len(conns[uid].in) == 0; i++ { // ReadFrom은 끝없이 기다린다
+				if i == 250 {
+					t.Fatalf("%s: 패킷이 오지 않음", ufrag)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
 			n, from, _ := conns[uid].ReadFrom(b)
 			if string(b[:n]) != want || from.String() != c.LocalAddr().String() {
 				t.Fatalf("%s: %q %v", ufrag, b[:n], from)

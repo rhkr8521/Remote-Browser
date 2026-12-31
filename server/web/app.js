@@ -5,7 +5,7 @@ document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
   user: '아이디', password: '비밀번호', code: '인증 앱의 6자리 번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
   apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
-    wait: (n) => `${n} 앱을 여는 중입니다. 처음에는 내려받느라 몇 분 걸릴 수 있습니다. 준비되면 화면이 바뀝니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
+    wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
   wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, blocked: (ip) => `로그인을 여러 번 틀려 이 주소(${ip})가 차단됐습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${ip}`, wrongCode: (n) => `인증 번호가 맞지 않습니다. 앱에 새로 나온 번호를 넣으세요.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, locked: (k) => `인증 번호를 여러 번 틀려 이 계정이 잠겼습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${k}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: 'Chrome 그래픽', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
@@ -29,7 +29,7 @@ const T = ko ? {
 } : {
   user: 'Username', password: 'Password', code: '6-digit code from your app', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
   apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'Viewing', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
-    wait: (n) => `Opening ${n}. The first time takes a few minutes to download. The screen switches when it is ready.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
+    wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
   wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, blocked: (ip) => `This address (${ip}) is blocked after too many wrong logins. Unblock it on the server: sudo remote-browser unblock ${ip}`, wrongCode: (n) => `That code is not correct. Enter the newest code from your app.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, locked: (k) => `This account is locked after too many wrong codes. Unlock it on the server: sudo remote-browser unblock ${k}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Chrome graphics', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
