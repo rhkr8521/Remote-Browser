@@ -1,6 +1,8 @@
 #!/bin/sh
 # root로 시작해 권한만 정리한 뒤, 서버와 Chrome은 일반 사용자로 실행한다.
 set -e
+export LOG_LANG="${LOG_LANG:-${BROWSER_LANG:-ko}}"
+t() { case "${LOG_LANG:-ko}" in ko*) echo "$1" ;; *) echo "$2" ;; esac; }
 # 다시 시작한 컨테이너에 앱 사용자가 만들어 둔 파일이 남아 있을 수 있어 새로 만든다.
 [ "$(id -u)" != 0 ] || rm -rf /tmp/chrome-apt /tmp/runtime-app /tmp/runtime-dev
 mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
@@ -26,10 +28,10 @@ chmod 711 "$DATA_DIR"
 
 if [ $# -eq 0 ] && ! chrome-update; then
   if [ ! -x "$DATA_DIR/chrome/chrome" ]; then
-    echo "Chrome을 내려받지 못했습니다. 인터넷 연결을 확인하세요."
+    t "Chrome을 내려받지 못했습니다. 인터넷 연결을 확인하세요." "Could not download Chrome. Check the internet connection."
     exit 1
   fi
-  echo "Chrome 업데이트를 확인하지 못해 설치된 버전으로 시작합니다."
+  t "Chrome 업데이트를 확인하지 못해 설치된 버전으로 시작합니다." "Could not check for Chrome updates, starting the installed version."
 fi
 
 # 앱(Claude)은 Chrome과 다른 사용자(dev)로 실행한다. 연결한 서버 폴더의 주인과
@@ -40,7 +42,7 @@ start_apps() {
   if [ -n "${WORKSPACE_DIR:-}" ]; then
     uid=$(stat -c %u "$work") gid=$(stat -c %g "$work")
     if [ "$uid" = 0 ] || [ "$uid" = "$(id -u app)" ]; then
-      echo "연결한 폴더의 주인이 일반 사용자가 아니어서 앱이 파일을 고치지 못할 수 있습니다."
+      t "연결한 폴더의 주인이 일반 사용자가 아니어서 앱이 파일을 고치지 못할 수 있습니다." "The connected folder is not owned by a regular user, so apps may not be able to change its files."
       uid=1000 gid=1000
     fi
     if [ "$gid" = 0 ] || [ "$gid" = "$(id -g app)" ]; then gid=$uid; fi
@@ -68,7 +70,7 @@ start_apps() {
     LANGUAGE="${BROWSER_LANG:-ko}" DISPLAY=:1 XAUTHORITY=/run/rb-open/Xauthority XDG_RUNTIME_DIR=/tmp/runtime-dev \
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa \
     GTK_IM_MODULE=rb GTK_IM_MODULE_FILE=/etc/remote-browser/immodules.cache RB_IM_SOCKET=/run/rb-open/im.sock \
-    BROWSER=xdg-open WORKSPACE_DIR="$work" DEBUG="${DEBUG:-}" \
+    BROWSER=xdg-open WORKSPACE_DIR="$work" DEBUG="${DEBUG:-}" LOG_LANG="$LOG_LANG" \
     HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" NO_PROXY="${NO_PROXY:-}" \
     sh -c 'umask 022; while :; do remote-browser apps; sleep 2; done' &
   export APPS_READY=1

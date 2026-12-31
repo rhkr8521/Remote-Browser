@@ -105,7 +105,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.cfg.TrustProxy && r.Header.Get("Cf-Connecting-Ip") != "" {
 		a.warn.Do(func() {
-			log.Print("경고: Cloudflare를 거친 접속이 모두 같은 주소로 보여 한 명이 틀려도 함께 차단됩니다. 설정에서 TRUST_PROXY=true로 바꾸세요.")
+			log.Print(tr("경고: Cloudflare를 거친 접속이 모두 같은 주소로 보여 한 명이 틀려도 함께 차단됩니다. 설정에서 TRUST_PROXY=true로 바꾸세요.", "Warning: all visitors through Cloudflare share one address, so one person's wrong passwords block everyone. Set TRUST_PROXY=true in the settings."))
 		})
 	}
 	ip := a.clientIP(r)
@@ -117,16 +117,16 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	// 막힌 주소는 비밀번호가 맞아도 들어올 수 없다. 맞았는지도 알려 주지 않는다.
 	if f := a.fails[key]; f != nil && f.Blocked {
 		a.mu.Unlock()
-		log.Printf("차단된 주소의 로그인 시도 (%s)", ip)
+		log.Printf(tr("차단된 주소의 로그인 시도 (%s)", "Login attempt from a blocked address (%s)"), ip)
 		reply(w, 403, map[string]any{"error": "blocked", "ip": key})
 		return
 	}
 	if !good {
 		left := a.fail(key)
 		a.mu.Unlock()
-		log.Printf("로그인 실패 (%s, %d/%d회)", ip, maxFails-left, maxFails)
+		log.Printf(tr("로그인 실패 (%s, %d/%d회)", "Login failed (%s, %d/%d)"), ip, maxFails-left, maxFails)
 		if left == 0 {
-			log.Printf("차단 (%s) 풀려면: remote-browser unblock %s", key, key)
+			log.Printf(tr("차단 (%s) 풀려면: remote-browser unblock %s", "Blocked (%s) To unblock: remote-browser unblock %s"), key, key)
 			reply(w, 403, map[string]any{"error": "blocked", "ip": key})
 			return
 		}
@@ -142,7 +142,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	tok := hex.EncodeToString(b)
 	a.sessions[tok] = time.Now().Add(sessionTTL)
 	a.mu.Unlock()
-	log.Printf("로그인 성공 (%s)", ip)
+	log.Printf(tr("로그인 성공 (%s)", "Login succeeded (%s)"), ip)
 	a.setCookie(w, r, tok, int(sessionTTL.Seconds()))
 	reply(w, 200, map[string]any{"ok": true})
 }
@@ -154,7 +154,7 @@ func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 	delete(a.sessions, tok)
 	a.mu.Unlock()
 	if found {
-		log.Printf("로그아웃 (%s)", a.clientIP(r))
+		log.Printf(tr("로그아웃 (%s)", "Logged out (%s)"), a.clientIP(r))
 		if a.onLogout != nil {
 			a.onLogout(tok)
 		}

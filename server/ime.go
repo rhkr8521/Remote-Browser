@@ -36,7 +36,7 @@ func newIME(path string, onChange func(bool)) (*IME, error) {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
-				log.Printf("입력기 연결 오류: %v", err)
+				log.Printf(tr("입력기 연결 오류: %v", "Input method connection error: %v"), err)
 				return
 			}
 			go m.serve(&imeConn{c, make(chan struct{}, 1)})

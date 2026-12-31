@@ -15,6 +15,7 @@ services:
       PUBLIC_IP: ${PUBLIC_IP:-}
       START_URL: ${START_URL:-https://www.google.com}
       BROWSER_LANG: ${BROWSER_LANG:-ko}
+      LOG_LANG: ${LOG_LANG:-}
       TZ: ${TZ:-Asia/Seoul}
       ENCODER: ${ENCODER:-auto}
       CHROME_GPU: ${CHROME_GPU:-false}

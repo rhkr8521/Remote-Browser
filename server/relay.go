@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -39,7 +40,7 @@ type Relay struct {
 func newRelay(cfg *Config) *Relay {
 	if cfg.TurnID == "" || cfg.TurnToken == "" {
 		if cfg.TurnID != cfg.TurnToken {
-			log.Print("경고: TURN_KEY_ID와 TURN_KEY_API_TOKEN을 모두 정해야 영상 중계를 쓸 수 있습니다.")
+			log.Print(tr("경고: TURN_KEY_ID와 TURN_KEY_API_TOKEN을 모두 정해야 영상 중계를 쓸 수 있습니다.", "Warning: set both TURN_KEY_ID and TURN_KEY_API_TOKEN to relay video."))
 		}
 		return nil
 	}
@@ -55,7 +56,7 @@ func (r *Relay) get() []iceServer {
 	if time.Since(r.got) > turnRefresh && time.Since(r.tried) > 10*time.Second {
 		r.tried = time.Now()
 		if s, err := r.fetch(); err != nil {
-			log.Printf("Cloudflare TURN 접속 정보를 받지 못했습니다: %v", err)
+			log.Printf(tr("Cloudflare TURN 접속 정보를 받지 못했습니다: %v", "Could not get Cloudflare TURN credentials: %v"), err)
 		} else {
 			r.servers, r.got = s, time.Now()
 		}
@@ -81,7 +82,7 @@ func (r *Relay) fetch() ([]iceServer, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("응답 %d. 키를 확인하세요", res.StatusCode)
+		return nil, fmt.Errorf(tr("응답 %d. 키를 확인하세요", "status %d, check the keys"), res.StatusCode)
 	}
 	var out struct{ IceServers []iceServer }
 	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&out); err != nil {
@@ -90,7 +91,7 @@ func (r *Relay) fetch() ([]iceServer, error) {
 	if s := pickServers(out.IceServers); len(s) > 0 {
 		return s, nil
 	}
-	return nil, fmt.Errorf("쓸 수 있는 서버가 없습니다")
+	return nil, errors.New(tr("쓸 수 있는 서버가 없습니다", "no usable servers"))
 }
 
 // pickServers는 종류마다 하나씩만 남긴다. 많으면 연결이 느려진다.

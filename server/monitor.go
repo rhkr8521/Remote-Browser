@@ -381,7 +381,7 @@ func (s *Server) monitor() {
 		skipSame(h.Drawn*100 <= s.limit.fps*60)
 		if changed {
 			s.applySize()
-			log.Printf("서버 부하에 맞춰 영상을 %s, %d×%d, %d fps로 바꿉니다 (CPU %d%%, 처리 %d fps)", s.stream.enc.Load().Name, s.outW, s.outH, s.limit.fps, h.CPU, handled)
+			log.Printf(tr("서버 부하에 맞춰 영상을 %s, %d×%d, %d fps로 바꿉니다 (CPU %d%%, 처리 %d fps)", "Adjusting video to server load: %s, %d×%d, %d fps (CPU %d%%, handling %d fps)"), s.stream.enc.Load().Name, s.outW, s.outH, s.limit.fps, h.CPU, handled)
 		}
 		s.resize.Unlock()
 	}

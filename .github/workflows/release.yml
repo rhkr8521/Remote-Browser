@@ -162,4 +162,9 @@ jobs:
           sudo remote-browser unblock all
           test "$(login ci-test-only)" = 200 || { echo "::error::해제되지 않음"; exit 1; }
           sudo remote-browser logs login | tee log.txt
-          grep -q '차단 해제' log.txt
+          grep -q 'Unblocked' log.txt
+          # 시스템 언어가 한국어면 한국어, 그 외에는 영어
+          LANG=ko_KR.UTF-8 remote-browser help | grep -q '사용법' || { echo "::error::한국어로 나오지 않음"; exit 1; }
+          LANG=fr_FR.UTF-8 remote-browser help | grep -q 'Usage' || { echo "::error::영어로 나오지 않음"; exit 1; }
+          sudo remote-browser status | tee status.txt
+          grep -q 'Video encoding' status.txt || { echo "::error::상태에 인코더가 없음"; exit 1; }

@@ -2,6 +2,7 @@
 # remote-browser 관리 명령
 set -euo pipefail
 
+VERSION=@VERSION@
 CONF=/etc/remote-browser/config.env
 NAME=remote-browser
 SERVICE=remote-browser.service
@@ -10,33 +11,142 @@ LOG_DIR=/var/log/remote-browser
 LAN_IF=rb0            # 내부망을 차단할 때만 쓰는 전용 네트워크 장치
 LAN_CHAIN=REMOTE-BROWSER
 
-usage() {
-  cat <<'EOF'
-사용법: sudo remote-browser <명령>
+# ---------- 언어와 화면 ----------
 
-  setup      비밀번호와 포트를 정하고 시작합니다
-  start      시작
-  stop       중지
-  restart    다시 시작 (설정을 바꾼 뒤, 또는 Chrome 업데이트)
-  status     상태와 접속 주소 보기
-  logs       로그를 실시간으로 보기 (끝내기: Ctrl+C)
-  logs login 로그인 성공/실패, 차단, 접속 기록 보기 (logs all: 전체 기록)
-  cloudflare Cloudflare 터널로 외부에서 접속할 때 영상 중계(TURN) 설정 (끄기: cloudflare off)
-  blocked    로그인을 5번 틀려 차단된 주소 보기
-  unblock    차단 해제 (예: unblock 192.168.0.10, 모두: unblock all)
-  password   비밀번호 바꾸기
-  gpu on|off Chrome 화면을 GPU로 그리기 켜기/끄기 (Intel/AMD, 큰 창에 효과적)
-  nvidia     NVIDIA 그래픽카드를 쓰는 데 필요한 도구 설치
-  workspace  Claude가 다룰 서버 폴더 연결 (예: workspace /home/me/projects, 끊기: off)
-  lan on|off 원격 Chrome과 Claude의 내부망 접근 허용/차단 (인터넷과 원격 접속은 그대로)
-  config     설정 파일 편집
-  reset      방문 기록, 로그인 상태, Claude와 기본 작업 폴더까지 모두 삭제
-EOF
+# 시스템 언어가 한국어면 한국어, 그 외에는 영어. 언어가 넘어오지 않으면 서버 설정을 읽는다.
+UI=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
+[ -n "$UI" ] || UI=$(sed -n 's/^LANG="\{0,1\}\([^"]*\).*/\1/p' /etc/default/locale /etc/locale.conf 2>/dev/null | tail -n1) || true
+case "$UI" in ko*) UI=ko ;; *) UI=en ;; esac
+# 서버에 직접 연결한 모니터의 텍스트 화면은 한글을 표시하지 못한다.
+[ "${TERM:-}" != linux ] || UI=en
+# 글자 폭을 세고 다른 프로그램의 출력을 읽으려면 언어가 일정해야 한다.
+USER_LC_ALL=${LC_ALL:-}
+export LC_ALL=C.UTF-8
+
+t() { if [ "$UI" = ko ]; then printf %s "$1"; else printf %s "$2"; fi; }
+
+B="" D="" A="" G="" Y="" R="" N=""
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  B=$'\e[1m' D=$'\e[2m' A=$'\e[36m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m'
+fi
+
+# 한글은 두 칸을 차지하므로 화면 폭으로 줄을 맞춘다.
+pad() {
+  local narrow=${1//[^ -~]/} n
+  n=$(($2 - 2 * ${#1} + ${#narrow}))
+  printf '%s%*s' "$1" $((n > 0 ? n : 0)) ''
+}
+gap() { [ -n "${IN_SERVICE:-}" ] || echo; }
+row() { printf '  %s%s%s%s\n' "$D" "$(pad "$1" 16)" "$N" "$2"; }
+line() { printf '  %s\n' "$1"; }
+ok() { printf '  %s✓%s %s\n' "$G" "$N" "$1"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$N" "$1"; }
+# 할 일과 명령을 한 줄에: hint "먼저 실행하세요" "sudo ..."
+hint() { printf '  %s%s%s  %s%s%s\n' "$D" "$1" "$N" "$A" "$2" "$N"; }
+bad() { printf '  %s✗%s %s%s%s\n' "$R" "$N" "$B" "$1" "$N"; }
+# die 문장 [할 일] [명령]
+die() {
+  {
+    gap; bad "$1"
+    if [ -n "${3:-}" ]; then gap; hint "$2" "$3"; fi
+    gap
+  } >&2
+  exit 1
+}
+head1() { printf '\n  %s%s%s%s\n' "$A" "${2:+$2  }" "$N$B" "$1$N"; }
+bar() { printf '  %s│%s %s\n' "$D" "$N" "$1"; }
+# ask 변수 질문 [secret]
+ask() {
+  local v="" rc=0
+  printf '  %s│%s %s %s›%s ' "$D" "$N" "$2" "$A" "$N"
+  if [ -n "${3:-}" ]; then read -rs v || rc=1; echo
+  else read -r v || rc=1; [ -t 0 ] && [ "$rc" = 0 ] || echo; fi
+  printf -v "$1" %s "$v"
+  return "$rc"
+}
+logo() {
+  printf '\n  %s╭───────╮%s\n' "$D" "$N"
+  printf '  %s│%s %so%s %so%s %so%s %s│%s  %sRemote Browser%s %s%s%s\n' "$D" "$N" "$R" "$N" "$Y" "$N" "$G" "$N" "$D" "$N" "$B" "$N" "$D" "$VERSION" "$N"
+  printf '  %s│       │  %s%s\n' "$D" "$(t "내 서버의 Chrome을 어디서나" "Your own Chrome, from anywhere")" "$N"
+  printf '  %s╰───────╯%s\n' "$D" "$N"
 }
 
-die() { echo "$*" >&2; exit 1; }
-need_root() { [ "$(id -u)" = 0 ] || die "관리자 권한이 필요합니다: sudo remote-browser $1"; }
-need_conf() { [ -f "$CONF" ] || die "아직 설정하지 않았습니다. 먼저 실행하세요: sudo remote-browser setup"; }
+# 시간이 걸리는 일은 움직이는 표시와 지난 시간을 보여 준다. 터미널이 아니면 끝난 결과만 남긴다.
+SPIN="" SPIN_LABEL="" SPIN_AT=0
+span() {
+  if [ "$1" -lt 60 ]; then REPLY=$1$(t 초 s); else REPLY="$(($1 / 60))$(t "분 " "m ")$(($1 % 60))$(t 초 s)"; fi
+}
+spin_on() {
+  SPIN_LABEL=$(pad "$1" 30) SPIN_AT=$SECONDS
+  [ -n "$N" ] || return 0
+  (
+    trap '' INT
+    f=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0
+    while kill -0 $$ 2>/dev/null; do
+      if ((i % 8 == 0)); then span $((SECONDS - SPIN_AT)); fi
+      printf '\r  %s%s%s %s%s%s%s\e[K' "$A" "${f[i++ % 10]}" "$N" "$SPIN_LABEL" "$D" "$REPLY" "$N"
+      sleep 0.12
+    done
+  ) &
+  SPIN=$!
+}
+spin_clear() {
+  [ -n "$SPIN" ] || return 0
+  kill "$SPIN" 2>/dev/null || true
+  wait "$SPIN" 2>/dev/null || true
+  SPIN=""
+  printf '\r\e[K'
+}
+spin_off() { # ok 또는 fail
+  spin_clear
+  span $((SECONDS - SPIN_AT))
+  if [ "$1" = ok ]; then ok "$SPIN_LABEL$D$REPLY$N"; else printf '  %s✗%s %s\n' "$R" "$N" "$SPIN_LABEL"; fi
+}
+trap spin_clear EXIT
+# 명령의 출력은 숨기고, 실패했을 때만 끝부분을 보여 준다.
+task() {
+  local label=$1 out
+  shift
+  out=$(mktemp)
+  spin_on "$label"
+  if "$@" > "$out" 2>&1 < /dev/null; then spin_off ok; rm -f "$out"; return 0; fi
+  spin_off fail
+  tail -n 8 "$out" | sed "s/^/    /" >&2
+  rm -f "$out"
+  return 1
+}
+
+usage() {
+  c() { printf '    %s%-18s%s%s\n' "$A" "$1" "$N" "$(t "$2" "$3")"; }
+  h() { printf '\n  %s%s%s\n' "$B" "$(t "$1" "$2")" "$N"; }
+  logo
+  printf '\n  %s %ssudo remote-browser <%s>%s\n' "$(t 사용법 Usage)" "$A" "$(t 명령 command)" "$N"
+  h '기본' 'Basics'
+  c setup '포트와 비밀번호를 정하고 시작' 'Choose a port and password, then start'
+  c status '상태와 접속 주소' 'Show status and address'
+  c 'start | stop' '시작 | 중지' 'Start or stop'
+  c restart '다시 시작 (Chrome도 업데이트)' 'Restart (also updates Chrome)'
+  h '보안' 'Security'
+  c password '비밀번호 바꾸기' 'Change the password'
+  c blocked '로그인 5번 실패로 차단된 주소' 'Addresses blocked after 5 failed logins'
+  c 'unblock <IP>' '차단 해제 (모두: all)' 'Unblock an address (or: all)'
+  c 'lan on|off' '내부망 접근 허용 | 차단' 'Allow or block access to your LAN'
+  h '성능과 연결' 'Performance and access'
+  c 'gpu on|off' 'Chrome 화면을 GPU로 그리기 (Intel/AMD)' 'Draw Chrome with the GPU (Intel/AMD)'
+  c nvidia 'NVIDIA 그래픽카드 연결' 'Set up an NVIDIA card'
+  c 'cloudflare [off]' 'Cloudflare 터널로 외부 접속' 'Outside access via Cloudflare Tunnel'
+  c 'workspace <dir>' 'Claude가 다룰 서버 폴더 연결 (끊기: off)' 'Let Claude work in a server folder (or: off)'
+  h '관리' 'Maintenance'
+  c 'logs [login|all]' '실시간 로그 | 로그인 기록 | 전체' 'Live log, login history, or everything'
+  c config '설정 파일 편집' 'Edit the settings file'
+  c reset '브라우저 데이터 모두 삭제' 'Delete all browser data'
+  echo
+}
+
+# ---------- 설정 ----------
+
+need_root() { [ "$(id -u)" = 0 ] || die "$(t "관리자 권한이 필요합니다" "This needs administrator rights")" "$(t "이렇게 실행하세요" "Run")" "sudo remote-browser $1"; }
+need_conf() { [ -f "$CONF" ] || die "$(t "아직 설정하지 않았습니다" "Remote Browser is not set up yet")" "$(t "먼저 실행하세요" "Run this first")" "sudo remote-browser setup"; }
 
 # 설정 파일을 셸로 실행하지 않고 값만 읽는다.
 get() {
@@ -57,47 +167,139 @@ image() { get IMAGE "$DEFAULT_IMAGE"; }
 
 ask_password() {
   local a b
+  bar "$D$(t "8자 이상. 비워 두면 안전한 비밀번호를 만들어 줍니다." "8 characters or more. Leave empty to generate one.")$N"
   while true; do
-    read -rsp "로그인 비밀번호 (비우면 자동 생성): " a; echo
+    ask a "$(t "비밀번호 " "Password")" secret
     if [ -z "$a" ]; then
       a=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-      echo "생성한 비밀번호: $a"
+      bar "$(t "만든 비밀번호" "Generated password")  $B$a$N  $D$(t "(적어 두세요)" "(write it down)")$N"
       PASS=$a
       return
     fi
-    [ "${#a}" -ge 8 ] || { echo "8자 이상으로 입력하세요."; continue; }
-    read -rsp "한 번 더 입력: " b; echo
-    [ "$a" = "$b" ] || { echo "두 비밀번호가 다릅니다."; continue; }
+    if [ "${#a}" -lt 8 ]; then bar "$Y$(t "8자 이상으로 입력하세요." "Use 8 characters or more.")$N"; continue; fi
+    ask b "$(t "한 번 더 " "Again   ")" secret
+    if [ "$a" != "$b" ]; then bar "$Y$(t "두 비밀번호가 다릅니다. 다시 입력하세요." "The passwords do not match. Try again.")$N"; continue; fi
     PASS=$a
     return
   done
 }
 
-show_url() {
-  local port ip
-  port=$(get PORT 8080)
-  ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
-  echo "접속 주소: http://${ip:-<서버 주소>}:$port  (암호화 접속: https://${ip:-<서버 주소>}:$port)"
+# ---------- 시작과 상태 ----------
+
+server_ip() {
+  local ip
+  ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1) || true
+  echo "${ip:-<$(t "서버 주소" "server address")>}"
 }
 
-wait_ready() {
-  local port i
-  port=$(get PORT 8080)
-  echo "시작하는 중입니다. 처음에는 이미지와 Chrome을 내려받아 몇 분 걸릴 수 있습니다."
+# 몇 번 되살려도 계속 실패하면 끝까지 기다리지 않는다.
+gave_up() { systemctl is-failed --quiet "$SERVICE" || [ "$(systemctl show -P NRestarts "$SERVICE")" -ge 2 ]; }
+
+# launch start|restart: 시작하고 접속할 수 있을 때까지 기다린다.
+launch() {
+  local label port url img i up=""
+  port=$(get PORT 8080) img=$(image)
+  label=$(t "Chrome 시작" "Start Chrome")
+  docker volume inspect "$NAME" >/dev/null 2>&1 || label=$(t "Chrome 설치하고 시작" "Install and start Chrome")
+  systemctl reset-failed "$SERVICE" 2>/dev/null || true
+  systemctl "$1" --no-block "$SERVICE"
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    spin_on "$(t "이미지 내려받기" "Download image")"
+    for ((i = 0; i < 1800; i++)); do
+      sleep 1
+      if docker image inspect "$img" >/dev/null 2>&1; then up=1; break; fi
+      if gave_up; then break; fi
+    done
+    if [ -n "$up" ]; then spin_off ok; else spin_off fail; launch_failed; fi
+  fi
+  up=""
+  spin_on "$label"
   for ((i = 0; i < 900; i++)); do
-    if curl -fs -m 2 "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
-      echo "준비되었습니다."
-      show_url
-      return
-    fi
-    # 계속 실패하며 재시작하는 경우 끝까지 기다리지 않고 원인을 보여 준다.
-    if systemctl is-failed --quiet "$SERVICE" || [ "$(systemctl show -P NRestarts "$SERVICE")" -ge 2 ]; then break; fi
     sleep 1
+    # 다시 시작할 때 끝나는 중인 이전 서버의 응답에 속지 않도록 서비스 상태도 본다.
+    if systemctl is-active --quiet "$SERVICE" && curl -fs -m 2 "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then up=1; break; fi
+    if gave_up; then break; fi
   done
-  echo "시작하지 못했습니다. 최근 로그:" >&2
-  journalctl -u "$SERVICE" -o cat -n 8 --no-pager >&2 || true
+  if [ -z "$up" ]; then spin_off fail; launch_failed; fi
+  spin_off ok
+  url=$(server_ip):$port
+  printf '\n  %s%s%s\n\n' "$G$B" "$(t "준비되었습니다. 브라우저에서 여세요." "Ready. Open this in your browser.")" "$N"
+  printf '    %shttp://%s%s\n' "$A$B" "$url" "$N"
+  printf '    %shttps://%s  %s%s\n\n' "$D" "$url" "$(t "암호화 (처음에 인증서 경고가 나옵니다)" "encrypted (shows a certificate warning)")" "$N"
+}
+launch_failed() {
+  {
+    echo; bad "$(t "시작하지 못했습니다" "Remote Browser could not start")"; echo
+    line "$D$(t "최근 로그" "Recent log")$N"
+    journalctl -u "$SERVICE" -o cat -n 8 --no-pager | sed 's/^/    /' || true
+    echo; hint "$(t "로그 전체" "Full log")" "sudo remote-browser logs"; echo
+  } >&2
   exit 1
 }
+
+# 설정을 바꾼 뒤 실행 중일 때만 다시 시작한다.
+apply() {
+  if systemctl is-active --quiet "$SERVICE"; then echo; launch restart; else echo; fi
+}
+
+is_on() { case "${1,,}" in on | true | yes | 1) return 0 ;; esac; return 1; }
+on_off() { if is_on "$1"; then t 켜짐 On; else t 꺼짐 Off; fi; }
+
+cmd_status() {
+  local info url age d h m enc gpu draw blocked up=""
+  if [ "$(systemctl show -P ActiveState "$SERVICE")" = activating ]; then # 이미지를 받거나 되살리는 중
+    printf '\n  %s●%s %s%s%s\n\n' "$Y" "$N" "$B" "$(t "시작하는 중" Starting)" "$N"
+    hint "$(t "진행 상황" "Progress")" "sudo remote-browser logs"
+    echo
+    return
+  fi
+  if ! systemctl is-active --quiet "$SERVICE"; then
+    printf '\n  %s●%s %s%s%s\n\n' "$R" "$N" "$B" "$(t 중지됨 Stopped)" "$N"
+    if [ -f "$CONF" ]; then hint "$(t 시작하려면 "To start")" "sudo remote-browser start"
+    else hint "$(t "먼저 실행하세요" "Run this first")" "sudo remote-browser setup"; fi
+    echo
+    exit 3
+  fi
+  age=$(systemctl show -P ActiveEnterTimestampMonotonic "$SERVICE")
+  age=$(($(cut -d. -f1 /proc/uptime) - ${age:-0} / 1000000))
+  d=$((age / 86400)) h=$((age % 86400 / 3600)) m=$((age % 3600 / 60))
+  if [ "$d" -gt 0 ]; then age="$d$(t 일 d) $h$(t 시간 h)"
+  elif [ "$h" -gt 0 ]; then age="$h$(t 시간 h) $m$(t 분 m)"
+  else age="$m$(t 분 m)"; fi
+  if [ ! -r "$CONF" ]; then
+    printf '\n  %s●%s %s%s%s  %s%s%s\n\n' "$G" "$N" "$B" "$(t "실행 중" Running)" "$N" "$D" "$(t "${age}째" "for $age")" "$N"
+    hint "$(t "자세히 보려면" "For details")" "sudo remote-browser status"
+    echo
+    return
+  fi
+  if curl -fs -m 3 "http://127.0.0.1:$(get PORT 8080)/healthz" >/dev/null 2>&1; then up=1; fi
+  if [ -n "$up" ]; then printf '\n  %s●%s %s%s%s  %s%s%s\n\n' "$G" "$N" "$B" "$(t "실행 중" Running)" "$N" "$D" "$(t "${age}째" "for $age")" "$N"
+  else printf '\n  %s●%s %s%s%s\n\n' "$Y" "$N" "$B" "$(t "시작하는 중" Starting)" "$N"; fi
+  url=$(server_ip):$(get PORT 8080)
+  row "$(t "접속 주소" Address)" "$A${B}http://$url$N"
+  row "$(t "암호화 접속" Encrypted)" "https://$url"
+  case "$(get AUTH true)" in false | off | no | 0) row "$(t 로그인 Login)" "$Y$(t "꺼짐 (누구나 접속 가능)" "Off (anyone can connect)")$N" ;; esac
+  # 실제로 쓰고 있는 방식은 서버에 묻는다.
+  info=$(docker exec -u app -e XDG_RUNTIME_DIR=/tmp/runtime-app "$NAME" remote-browser status 2>/dev/null) || info=""
+  if [ -n "$info" ]; then
+    enc=$(sed -n 's/^encoder=//p' <<<"$info") gpu=$(sed -n 's/^encoder_gpu=//p' <<<"$info")
+    draw=$(sed -n 's/^draw_gpu=//p' <<<"$info") blocked=$(sed -n 's/^blocked=//p' <<<"$info")
+    case "$enc" in x264*) gpu=CPU ;; *) gpu="${gpu:+$gpu }GPU" ;; esac
+    row "$(t "영상 인코딩" "Video encoding")" "$gpu ($enc)"
+    if ! is_on "$(get CHROME_GPU off)"; then row "$(t "GPU 그리기" "GPU drawing")" "$(on_off off)"
+    elif [ -n "$draw" ]; then row "$(t "GPU 그리기" "GPU drawing")" "$(on_off on) ($draw)"
+    else row "$(t "GPU 그리기" "GPU drawing")" "$Y$(t "GPU로 그리지 못해 CPU 사용 중" "GPU not usable, drawing with the CPU")$N"; fi
+  fi
+  row "$(t "내부망 접근" "LAN access")" "$(if [ "$(get LAN on)" = off ]; then t 차단 Blocked; else t 허용 Allowed; fi)"
+  row "$(t "외부 접속" "Outside access")" "$(if [ -n "$(get TURN_KEY_ID)" ]; then t "Cloudflare 중계 켜짐" "Cloudflare relay on"; else t "중계 꺼짐" "Relay off"; fi)"
+  row "$(t "Claude 폴더" "Claude folder")" "$(get WORKSPACE "$(t "전용 폴더" "Private folder")")"
+  if [ "${blocked:-0}" -gt 0 ]; then
+    row "$(t "차단된 주소" Blocked)" "$Y$(t "${blocked}개" "$blocked address$([ "$blocked" = 1 ] || echo es)")$N  ${D}sudo remote-browser blocked$N"
+  fi
+  echo
+}
+
+# ---------- NVIDIA ----------
 
 nvidia_card() {
   local d
@@ -108,7 +310,7 @@ nvidia_card() {
   return 1
 }
 nvidia_driver() { [ -e /proc/driver/nvidia/version ] || [ -e /dev/nvidiactl ]; }
-nvidia_runtime() { docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; }
+nvidia_runtime() { grep -q '"nvidia"' <<<"$(docker info --format '{{json .Runtimes}}' 2>/dev/null)"; }
 
 # NVIDIA로 컨테이너가 실제로 시작되는지 확인한다. 되면 NV에 옵션을, 안 되면 NV_ERR에
 # Docker의 오류를, NV_WHY에 원인을 담는다.
@@ -136,24 +338,43 @@ check_nvidia() {
 }
 
 explain_nvidia() {
-  echo "NVIDIA 그래픽카드를 Docker에서 쓸 수 없습니다."
+  local why="" fix="" smi err
   case "$NV_WHY" in
-    nvidia-reboot) echo "원인: 드라이버가 업데이트된 뒤 재부팅하지 않아 버전이 맞지 않습니다. 서버를 재부팅하세요." ;;
-    nvidia-driver) echo "원인: 드라이버의 프로그램 부분(libnvidia-ml)이 없거나 드라이버가 켜지지 않았습니다. nvidia-smi가 되는지 확인하고, 안 되면 드라이버를 다시 설치한 뒤 재부팅하세요." ;;
-    nvidia-unsupported) echo "원인: 드라이버가 이 카드를 인식하지 못합니다. GTX 10 시리즈와 그 이전 카드는 580 이하 버전의 드라이버가 필요합니다." ;;
-    nvidia-toolkit) echo "원인: Docker에 NVIDIA 도구가 연결되지 않았습니다. 실행하세요: sudo remote-browser nvidia" ;;
+    nvidia-reboot) why=$(t "드라이버를 업데이트한 뒤 재부팅하지 않았습니다" "The driver was updated without a reboot") fix="sudo reboot" ;;
+    nvidia-driver) why=$(t "드라이버를 읽지 못합니다. 드라이버를 다시 설치하고 재부팅하세요" "The driver can't be read. Reinstall it and reboot") ;;
+    nvidia-unsupported) why=$(t "드라이버가 이 카드를 지원하지 않습니다. GTX 10 시리즈까지는 580 이하 버전이 필요합니다" "The driver doesn't support this card. GTX 10 series and older need version 580 or lower") ;;
+    nvidia-toolkit) why=$(t "Docker에 NVIDIA 도구가 연결되지 않았습니다" "Docker is not connected to the NVIDIA toolkit") fix="sudo remote-browser nvidia" ;;
   esac
-  if [ -n "$NV_ERR" ]; then echo "Docker 오류: $(grep -v -e '^$' -e "docker run --help" <<<"$NV_ERR" | tail -n 3)"; fi
-  if ! command -v nvidia-smi >/dev/null; then echo "nvidia-smi: 설치되어 있지 않음"
-  else echo "nvidia-smi: $(timeout 20 nvidia-smi -L 2>&1 | head -n 3)"; fi
+  if ! command -v nvidia-smi >/dev/null; then smi=$(t "설치되어 있지 않음" "not installed")
+  else smi=$(timeout 20 nvidia-smi -L 2>&1 | head -n 1) || true; fi
+  gap
+  bad "$(t "NVIDIA 그래픽카드를 쓸 수 없습니다" "The NVIDIA card can't be used")"
+  gap
+  if [ -n "$why" ]; then row "$(t 원인 Cause)" "$why"; fi
+  if [ -n "$fix" ]; then row "$(t 해결 Fix)" "$A$fix$N"; fi
+  if [ -n "$NV_ERR" ]; then
+    err=$(grep -v -e '^$' -e "docker run --help" <<<"$NV_ERR" | tail -n 1) || true
+    # 화면에는 원인이 적힌 끝부분만, 서비스 기록에는 전부 남긴다.
+    [ -n "${IN_SERVICE:-}" ] || err=$(awk -F': ' '{ print (NF > 1 ? $(NF-1) ": " : "") $NF }' <<<"$err")
+    row "$(t "Docker 오류" "Docker error")" "$D$err$N"
+  fi
+  row nvidia-smi "$D$smi$N"
+  gap
 }
 
+nvidia_name() {
+  local n
+  n=$(sed -n 's/^Model:[[:space:]]*//p' /proc/driver/nvidia/gpus/*/information 2>/dev/null | head -n1) || true
+  case "$n" in "" | *Unknown*) t "NVIDIA 그래픽카드" "an NVIDIA card" ;; NVIDIA*) t "$n 카드" "$n" ;; *) t "NVIDIA $n 카드" "NVIDIA $n" ;; esac
+}
+
+NV_DOCKER=""
 install_nvidia() {
   local key=/usr/share/keyrings/nvidia-container-toolkit.asc url=https://nvidia.github.io/libnvidia-container
+  export DEBIAN_FRONTEND=noninteractive
   if ! command -v nvidia-ctk >/dev/null; then
     # 이미 등록된 저장소가 있으면 그대로 쓴다. 두 번 등록하면 apt가 충돌로 멈춘다.
-    if ! apt-cache policy nvidia-container-toolkit 2>/dev/null | grep -q 'Candidate: [0-9]'; then
-      echo "NVIDIA 공식 저장소를 등록합니다."
+    if ! grep -q 'Candidate: [0-9]' <<<"$(apt-cache policy nvidia-container-toolkit 2>/dev/null)"; then
       curl -fsSL "$url/gpgkey" -o "$key.tmp" && chmod 644 "$key.tmp" && mv "$key.tmp" "$key" || return 1
       echo "deb [signed-by=$key] $url/stable/deb/\$(ARCH) /" > /etc/apt/sources.list.d/nvidia-container-toolkit.list
       apt-get update || return 1
@@ -166,76 +387,108 @@ install_nvidia() {
     # 재시작하면 서버의 다른 컨테이너까지 멈추므로 설정만 다시 읽힌다.
     systemctl reload docker || true
     for _ in 1 2 3 4 5; do nvidia_runtime && break; sleep 1; done
-    if ! nvidia_runtime; then
-      echo "Docker를 다시 시작해야 적용됩니다: sudo systemctl restart docker  (다른 컨테이너도 잠시 멈춥니다)"
-    fi
+    nvidia_runtime || NV_DOCKER=1
   fi
 }
+nvidia_docker_note() {
+  [ -n "$NV_DOCKER" ] || return 0
+  warn "$(t "Docker를 다시 시작해야 적용됩니다. 다른 컨테이너도 잠시 멈춥니다." "Docker must be restarted to apply this. Other containers will pause briefly.")"
+  hint "$(t "  실행하세요" "  Run")" "sudo systemctl restart docker"
+}
 
-# setup 중에 NVIDIA 카드가 있는데 Docker에서 쓸 수 없으면 설치할지 묻는다.
-offer_nvidia() {
+# setup에서 물어볼 필요가 있는지: 카드가 있는데 Docker에서 쓸 수 없을 때
+wants_nvidia() { [ "$(get GPU auto)" != off ] && nvidia_card && ! nvidia_runtime; }
+
+offer_nvidia() { # 설치하기로 하면 0
   local a
-  [ "$(get GPU auto)" != off ] && nvidia_card && ! nvidia_runtime || return 0
+  bar "$(t "$(nvidia_name)를 찾았습니다." "Found $(nvidia_name).")"
   if ! nvidia_driver; then
-    echo "NVIDIA 그래픽카드가 있지만 드라이버가 없습니다. 드라이버를 설치하고 재부팅한 뒤 실행하세요: sudo remote-browser nvidia"
-    return 0
+    bar "$Y$(t "드라이버가 없습니다. 드라이버를 설치하고 재부팅한 뒤 실행하세요." "The driver is missing. Install it, reboot, then run this.")$N"
+    bar "${A}sudo remote-browser nvidia$N"
+    return 1
   fi
-  read -rp "NVIDIA 그래픽카드를 찾았습니다. 필요한 도구(nvidia-container-toolkit)를 NVIDIA 저장소에서 설치할까요? [Y/n] " a || a=n
-  if [[ $a = [nN]* ]]; then echo "나중에 설치하려면: sudo remote-browser nvidia"; return 0; fi
-  install_nvidia || echo "설치하지 못했습니다. NVIDIA 없이 계속합니다. 다시 시도하려면: sudo remote-browser nvidia" >&2
+  bar "$D$(t "영상을 GPU로 처리하려면 NVIDIA 공식 도구가 필요합니다." "GPU video encoding needs NVIDIA's container toolkit.")$N"
+  ask a "$(t "설치할까요?" "Install it?") ${D}[Y/n]$N" || a=n
+  if [[ $a = [nN]* ]]; then
+    bar "$D$(t "나중에 설치하려면" "To install it later")$N  ${A}sudo remote-browser nvidia$N"
+    return 1
+  fi
 }
 
 cmd_nvidia() {
   need_root nvidia
-  nvidia_card || die "NVIDIA 그래픽카드를 찾지 못했습니다."
-  nvidia_driver || die "NVIDIA 드라이버가 없습니다. 드라이버를 설치하고 재부팅한 뒤 다시 실행하세요."
-  install_nvidia || die "설치하지 못했습니다."
-  cmd_pull
+  nvidia_card || die "$(t "NVIDIA 그래픽카드를 찾지 못했습니다" "No NVIDIA card was found")"
+  nvidia_driver || die "$(t "NVIDIA 드라이버가 없습니다" "The NVIDIA driver is missing")" "$(t "드라이버를 설치하고 재부팅한 뒤" "Install it, reboot, then run")" "sudo remote-browser nvidia"
+  echo
+  task "$(t "NVIDIA 도구 설치" "NVIDIA toolkit")" install_nvidia || die "$(t "설치하지 못했습니다" "The installation failed")"
+  nvidia_docker_note
+  if ! docker image inspect "$(image)" >/dev/null 2>&1; then
+    task "$(t "이미지 내려받기" "Download image")" cmd_pull || die "$(t "이미지를 내려받지 못했습니다" "The image could not be downloaded")"
+  fi
+  spin_on "$(t "Docker에서 카드 확인" "Check the card in Docker")"
   if ! check_nvidia; then
+    spin_off fail
     explain_nvidia >&2
     exit 1
   fi
-  echo "NVIDIA 그래픽카드를 Docker에서 쓸 수 있습니다."
-  if systemctl is-active --quiet "$SERVICE"; then
-    systemctl restart --no-block "$SERVICE"
-    sleep 1
-    wait_ready
-  fi
+  spin_off ok
+  apply
 }
+
+# ---------- 명령 ----------
 
 cmd_setup() {
   need_root setup
-  local port cur
+  local port cur steps=2 nv="" tz
   install -d -m 755 /etc/remote-browser
-  [ -f "$CONF" ] || install -m 600 /usr/share/remote-browser/config.env "$CONF"
+  if [ ! -f "$CONF" ]; then
+    if [ "$UI" = ko ]; then install -m 600 /usr/share/remote-browser/config.env "$CONF"
+    else
+      install -m 600 /usr/share/remote-browser/config.en.env "$CONF"
+      tz=$(readlink -f /etc/localtime) || true
+      case "$tz" in /usr/share/zoneinfo/*) put TZ "${tz#/usr/share/zoneinfo/}" ;; esac
+    fi
+  fi
   cur=$(get PORT 8080)
+  if wants_nvidia; then steps=3; fi
+  logo
+  head1 "$(t "접속 포트" Port)" "1/$steps"
+  bar "$D$(t "주소 뒤에 붙는 번호입니다. Enter를 누르면 $cur 포트를 씁니다." "The number after the address. Press Enter for $cur.")$N"
   while true; do
-    read -rp "접속 포트 [$cur]: " port
+    ask port "$(t 포트 Port) ${D}[$cur]$N"
     port=${port:-$cur}
-    if [[ $port =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; then break; fi
-    echo "1~65535 사이의 숫자를 입력하세요."
+    if [[ $port =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)); then port=$((10#$port)); break; fi
+    bar "$Y$(t "1~65535 사이의 숫자를 입력하세요." "Enter a number from 1 to 65535.")$N"
   done
+  head1 "$(t "로그인 비밀번호" Password)" "2/$steps"
   ask_password
   put PORT "$port"
   put PASSWORD "$PASS"
-  offer_nvidia
+  if [ "$steps" = 3 ]; then
+    head1 "$(t 그래픽카드 "Graphics card")" 3/3
+    if offer_nvidia; then nv=1; fi
+  fi
+  echo
+  if [ -n "$nv" ]; then
+    if task "$(t "NVIDIA 도구 설치" "NVIDIA toolkit")" install_nvidia; then nvidia_docker_note
+    else
+      warn "$(t "NVIDIA 없이 계속합니다." "Continuing without NVIDIA.")"
+      hint "$(t "  다시 시도하려면" "  To try again")" "sudo remote-browser nvidia"
+    fi
+  fi
   systemctl enable --quiet "$SERVICE"
-  systemctl reset-failed "$SERVICE" 2>/dev/null || true
-  systemctl restart --no-block "$SERVICE"
-  sleep 1
-  wait_ready
+  launch restart
 }
 
 cmd_password() {
   need_root password
   need_conf
+  head1 "$(t "새 로그인 비밀번호" "New password")"
   ask_password
   put PASSWORD "$PASS"
-  if systemctl is-active --quiet "$SERVICE"; then
-    systemctl restart --no-block "$SERVICE"
-    sleep 1
-    wait_ready
-  fi
+  echo
+  ok "$(t "비밀번호를 바꿨습니다" "Password changed")"
+  apply
 }
 
 cmd_gpu() {
@@ -243,29 +496,34 @@ cmd_gpu() {
   need_conf
   case "${1:-}" in
     on)
-      [ "$(get GPU auto)" != off ] || die "설정에서 GPU=off로 되어 있습니다. GPU=auto로 바꾼 뒤 다시 실행하세요."
-      compgen -G '/dev/dri/renderD*' >/dev/null || die "이 서버에서 GPU 장치(/dev/dri)를 찾지 못했습니다." ;;
+      [ "$(get GPU auto)" != off ] || die "$(t "설정에서 GPU 사용이 꺼져 있습니다 (GPU=off)" "The GPU is turned off in the settings (GPU=off)")" "$(t "GPU=auto로 바꾸세요" "Change it to GPU=auto")" "sudo remote-browser config"
+      compgen -G '/dev/dri/renderD*' >/dev/null || die "$(t "이 서버에서 GPU 장치(/dev/dri)를 찾지 못했습니다" "No GPU device (/dev/dri) was found on this server")" ;;
     off) ;;
-    *) echo "Chrome 화면을 GPU로 그리기: $(get CHROME_GPU off)"; echo "바꾸려면: sudo remote-browser gpu on (또는 off)"; return ;;
+    "")
+      echo
+      row "$(t "GPU 그리기" "GPU drawing")" "$(on_off "$(get CHROME_GPU off)")"
+      echo
+      hint "$(t 바꾸려면 "To change")" "sudo remote-browser gpu on|off"
+      echo
+      return ;;
+    *) die "$(t "on 또는 off만 쓸 수 있습니다: $1" "Use on or off, not: $1")" "$(t 사용법 Usage)" "sudo remote-browser gpu on|off" ;;
   esac
   put CHROME_GPU "$1"
-  echo "Chrome 화면을 GPU로 그리기: $1"
-  if systemctl is-active --quiet "$SERVICE"; then
-    systemctl restart --no-block "$SERVICE"
-    sleep 1
-    wait_ready
-  fi
+  echo
+  if [ "$1" = on ]; then ok "$(t "Chrome 화면을 GPU로 그립니다" "Chrome will be drawn with the GPU")"
+  else ok "$(t "Chrome 화면을 CPU로 그립니다" "Chrome will be drawn with the CPU")"; fi
+  apply
 }
 
 # 앱에 통째로 내주면 서버를 장악할 수 있는 폴더는 거절한다. 이유를 출력하면 거절이다.
 workspace_problem() {
   case "$1" in
     / | /home | /var | /opt | /srv | /mnt | /media | /usr | /usr/* | /etc | /etc/* | /root | /root/* | /boot | /boot/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/* | /run | /run/* | /bin | /bin/* | /sbin | /sbin/* | /lib* | /var/lib | /var/lib/docker*)
-      echo "시스템 폴더는 연결할 수 없습니다: $1"; return ;;
-    *[,:\"]*) echo "폴더 이름에 쉼표, 콜론, 따옴표가 있으면 연결할 수 없습니다: $1"; return ;;
+      t "시스템 폴더는 연결할 수 없습니다: $1" "System folders can't be connected: $1"; return ;;
+    *[,:\"]*) t "폴더 이름에 쉼표, 콜론, 따옴표가 있으면 연결할 수 없습니다: $1" "Folder names with commas, colons or quotes can't be connected: $1"; return ;;
   esac
   if grep -qxF -- "$1" <<<"$(getent passwd | cut -d: -f6)"; then
-    echo "홈 폴더 전체는 SSH 키 같은 개인 파일이 있어 연결할 수 없습니다. 그 안의 프로젝트 폴더를 지정하세요: $1"
+    t "홈 폴더 전체는 연결할 수 없습니다 (SSH 키 같은 개인 파일 보호). 그 안의 프로젝트 폴더를 지정하세요: $1" "A whole home folder can't be connected (it holds private files such as SSH keys). Choose a project folder inside it: $1"
   fi
 }
 
@@ -274,25 +532,28 @@ cmd_workspace() {
   need_conf
   local dir why
   case "${1:-}" in
-    "") echo "연결한 서버 폴더: $(get WORKSPACE "없음 (컨테이너의 전용 폴더 사용)")"
-        echo "바꾸려면: sudo remote-browser workspace <폴더> (끊기: off)"; return ;;
+    "")
+      echo
+      row "$(t "Claude 폴더" "Claude folder")" "$(get WORKSPACE "$(t "전용 폴더 (서버 폴더 연결 안 됨)" "Private folder (no server folder connected)")")"
+      echo
+      hint "$(t 바꾸려면 "To change")" "sudo remote-browser workspace <$(t 폴더 folder)>|off"
+      echo
+      return ;;
     off) dir="" ;;
     *)
-      dir=$(realpath -e -- "$1" 2>/dev/null) && [ -d "$dir" ] || die "폴더를 찾지 못했습니다: $1"
+      dir=$(realpath -e -- "$1" 2>/dev/null) && [ -d "$dir" ] || die "$(t "폴더를 찾지 못했습니다: $1" "Folder not found: $1")"
       why=$(workspace_problem "$dir")
-      [ -z "$why" ] || die "$why"
-      if [ "$(stat -c %u "$dir")" = 0 ]; then
-        echo "주의: 이 폴더의 주인이 root라서 Claude가 파일을 고치지 못할 수 있습니다."
-      fi ;;
+      [ -z "$why" ] || die "$why" ;;
   esac
   put WORKSPACE "$dir"
-  if [ -n "$dir" ]; then echo "Claude가 이 폴더의 파일을 읽고 고칠 수 있습니다: $dir"
-  else echo "서버 폴더 연결을 끊었습니다. 폴더의 파일은 그대로 있습니다."; fi
-  if systemctl is-active --quiet "$SERVICE"; then
-    systemctl restart --no-block "$SERVICE"
-    sleep 1
-    wait_ready
-  fi
+  echo
+  if [ -n "$dir" ]; then
+    ok "$(t "Claude가 이 폴더의 파일을 읽고 고칠 수 있습니다: $dir" "Claude can read and change files in $dir")"
+    if [ "$(stat -c %u "$dir")" = 0 ]; then
+      warn "$(t "이 폴더의 주인이 root라서 Claude가 파일을 고치지 못할 수 있습니다." "This folder belongs to root, so Claude may not be able to change its files.")"
+    fi
+  else ok "$(t "서버 폴더 연결을 끊었습니다. 폴더의 파일은 그대로 있습니다." "Server folder disconnected. Its files are untouched.")"; fi
+  apply
 }
 
 # Cloudflare 터널은 웹페이지만 전달한다. 영상은 TURN으로 중계해야 한다.
@@ -305,31 +566,33 @@ cmd_cloudflare() {
       put TURN_KEY_ID ""
       put TURN_KEY_API_TOKEN ""
       put TRUST_PROXY false
-      echo "영상 중계를 껐습니다." ;;
+      echo
+      ok "$(t "영상 중계를 껐습니다" "Video relay is off")" ;;
     "")
-      echo "Cloudflare 대시보드의 Realtime → TURN Server에서 만든 키를 입력하세요."
-      read -rp "Turn Token ID: " id
-      read -rsp "API Token (화면에 보이지 않음): " token; echo
-      [[ $id =~ ^[A-Za-z0-9_-]+$ && $token =~ ^[A-Za-z0-9_.-]+$ ]] || die "키 형식이 올바르지 않습니다. 빈칸 없이 그대로 붙여 넣으세요."
+      head1 "$(t "Cloudflare TURN 키" "Cloudflare TURN key")"
+      bar "$D$(t "Cloudflare 대시보드의 Realtime → TURN Server에서 만든 키를 넣으세요." "Create a key under Realtime → TURN Server in the Cloudflare dashboard.")$N"
+      ask id "Turn Token ID"
+      ask token "API Token $D$(t "(화면에 보이지 않음)" "(hidden)")$N" secret
+      [[ $id =~ ^[A-Za-z0-9_-]+$ && $token =~ ^[A-Za-z0-9_.-]+$ ]] || die "$(t "키 형식이 올바르지 않습니다. 빈칸 없이 그대로 붙여 넣으세요" "The key format is wrong. Paste both values without spaces")"
+      echo
+      spin_on "$(t "Cloudflare에서 키 확인" "Check the key")"
       # 토큰이 프로세스 목록에 보이지 않게 표준 입력으로 넘긴다.
       code=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -m 15 -o /dev/null -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
         --data '{"ttl":60}' "$(get TURN_API https://rtc.live.cloudflare.com)/v1/turn/keys/$id/credentials/generate-ice-servers" || true)
       case "$code" in
-        2*) ;;
-        000) die "Cloudflare에 연결할 수 없습니다. 서버의 인터넷 연결을 확인하세요." ;;
-        *) die "Cloudflare가 키를 받아들이지 않았습니다 (응답 $code). 두 값을 다시 확인하세요." ;;
+        2*) spin_off ok ;;
+        000) spin_off fail; die "$(t "Cloudflare에 연결할 수 없습니다. 서버의 인터넷 연결을 확인하세요" "Could not reach Cloudflare. Check the server's internet connection")" ;;
+        *) spin_off fail; die "$(t "Cloudflare가 키를 받아들이지 않았습니다 (응답 $code). 두 값을 다시 확인하세요" "Cloudflare rejected the key (status $code). Check both values")" ;;
       esac
       put TURN_KEY_ID "$id"
       put TURN_KEY_API_TOKEN "$token"
       put TRUST_PROXY true
-      echo "키를 확인했습니다. 터널의 서비스 주소는 http://localhost:$(get PORT 8080) 로 정하세요." ;;
-    *) die "사용법: sudo remote-browser cloudflare [off]" ;;
+      echo
+      ok "$(t "외부 접속 영상을 Cloudflare로 중계합니다" "Video for outside visitors goes through Cloudflare")"
+      hint "$(t "  터널의 서비스 주소" "  Tunnel service URL")" "http://localhost:$(get PORT 8080)" ;;
+    *) die "$(t "모르는 값입니다: $1" "Unknown value: $1")" "$(t 사용법 Usage)" "sudo remote-browser cloudflare [off]" ;;
   esac
-  if systemctl is-active --quiet "$SERVICE"; then
-    systemctl restart --no-block "$SERVICE"
-    sleep 1
-    wait_ready
-  fi
+  apply
 }
 
 # Docker가 컨테이너에 넘기는 서버의 DNS 주소
@@ -356,7 +619,7 @@ lan_clear() {
 # mangle 표에서 막으므로 Docker나 ufw가 규칙을 다시 만들어도 순서가 밀리지 않는다.
 lan_block() {
   local m=(iptables -w -t mangle) d
-  command -v iptables >/dev/null || { echo "iptables가 없습니다. 설치하세요: sudo apt install iptables"; return 1; }
+  command -v iptables >/dev/null || { t "iptables가 없습니다. 설치하세요: sudo apt install iptables" "iptables is missing. Install it: sudo apt install iptables"; echo; return 1; }
   if [ "$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$NAME" 2>/dev/null)" != "$LAN_IF" ]; then
     docker network rm "$NAME" >/dev/null 2>&1 || true
     docker network create --ipv6=false -o "com.docker.network.bridge.name=$LAN_IF" "$NAME" >/dev/null || return 1
@@ -385,26 +648,49 @@ cmd_lan() {
   need_conf
   case "${1:-}" in
     on | off) ;;
-    *) echo "내부망 접근: $(get LAN on)"; echo "바꾸려면: sudo remote-browser lan off (차단) 또는 on (허용)"; return ;;
+    "")
+      echo
+      row "$(t "내부망 접근" "LAN access")" "$(if [ "$(get LAN on)" = off ]; then t 차단 Blocked; else t 허용 Allowed; fi)"
+      echo
+      hint "$(t 바꾸려면 "To change")" "sudo remote-browser lan on|off"
+      echo
+      return ;;
+    *) die "$(t "on 또는 off만 쓸 수 있습니다: $1" "Use on or off, not: $1")" "$(t 사용법 Usage)" "sudo remote-browser lan on|off" ;;
   esac
   put LAN "$1"
-  if [ "$1" = off ]; then echo "원격 Chrome과 Claude가 내부망과 이 서버에 접속하지 못하게 합니다. 인터넷과 원격 접속은 그대로 됩니다."
-  else echo "원격 Chrome과 Claude가 내부망에 접속할 수 있습니다."; fi
-  if systemctl is-active --quiet "$SERVICE"; then
-    systemctl restart --no-block "$SERVICE"
-    sleep 1
-    wait_ready
-  fi
+  echo
+  if [ "$1" = off ]; then
+    ok "$(t "원격 Chrome과 Claude의 내부망 접근을 차단합니다" "The remote Chrome and Claude can't reach your LAN")"
+    line "  $D$(t "인터넷과 원격 접속은 그대로 됩니다." "The internet and remote access keep working.")$N"
+  else ok "$(t "원격 Chrome과 Claude가 내부망에 접속할 수 있습니다" "The remote Chrome and Claude can reach your LAN")"; fi
+  apply
 }
 
 cmd_reset() {
   need_root reset
   local a
-  read -rp "브라우저 데이터(방문 기록, 로그인 상태)와 Claude, 기본 작업 폴더의 파일을 모두 지웁니다. 연결한 서버 폴더는 그대로 둡니다. 되돌릴 수 없습니다. 계속할까요? [y/N] " a
-  [[ $a = [yY] ]] || die "취소했습니다."
-  systemctl stop "$SERVICE"
-  docker volume rm "$NAME" >/dev/null 2>&1 || true
-  echo "삭제했습니다. 다시 시작하려면: sudo remote-browser start"
+  echo
+  warn "$B$(t "브라우저 데이터를 모두 지웁니다. 되돌릴 수 없습니다." "This deletes all browser data. It can't be undone.")$N"
+  echo
+  row "$(t 지움 Deleted)" "$(t "방문 기록, 로그인 상태, Claude, 기본 작업 폴더" "History, sign-ins, Claude, default work folder")"
+  row "$(t "그대로 둠" Kept)" "$(t "비밀번호와 설정, 연결한 서버 폴더" "Password, settings, connected server folder")"
+  echo
+  printf '  %s %s[y/N]%s %s›%s ' "$(t "계속할까요?" "Continue?")" "$D" "$N" "$A" "$N"
+  read -r a || a=""
+  [ -t 0 ] || echo
+  if [[ $a != [yY] ]]; then
+    line "$D$(t "취소했습니다. 지운 것은 없습니다." "Canceled. Nothing was deleted.")$N"
+    echo
+    exit 1
+  fi
+  echo
+  task "$(t 중지 Stop)" systemctl stop "$SERVICE" || die "$(t "중지하지 못했습니다" "Could not stop Remote Browser")"
+  if docker volume inspect "$NAME" >/dev/null 2>&1; then
+    task "$(t "데이터 삭제" "Delete data")" docker volume rm "$NAME" || die "$(t "데이터를 지우지 못했습니다" "The data could not be deleted")"
+  fi
+  echo
+  hint "$(t "다시 시작하려면" "To start again")" "sudo remote-browser start"
+  echo
 }
 
 # systemd가 부르는 내부 명령
@@ -431,37 +717,50 @@ cmd_logs() {
   if [ -z "${1:-}" ]; then exec journalctl -u "$SERVICE" -o cat -n 100 -f; fi
   need_root logs
   mapfile -t files < <(find "$LOG_DIR" -type f -name 'remote-browser.log*' -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-)
-  [ "${#files[@]}" -gt 0 ] || die "아직 기록이 없습니다."
+  [ "${#files[@]}" -gt 0 ] || die "$(t "아직 기록이 없습니다" "There are no logs yet")"
   case "$1" in
     all) zcat -f -- "${files[@]}" ;;
-    login) zcat -f -- "${files[@]}" | grep -E '^.{19} (로그인 (성공|실패)|로그아웃|차단 |차단된 주소|접속 (시작|끝))' || echo "아직 로그인 기록이 없습니다." ;;
-    *) die "사용법: sudo remote-browser logs [login|all]" ;;
+    # 기록한 뒤에 서버 언어를 바꿨을 수 있어 두 언어를 모두 찾는다.
+    login) zcat -f -- "${files[@]}" | grep -E '^.{19} (로그인 (성공|실패)|로그아웃|차단 |차단된 주소|접속 (시작|끝)|Login (succeeded|failed|attempt)|Logged out|(Blocked|Unblocked|Connected|Disconnected) \()' || { t "아직 로그인 기록이 없습니다." "There is no login history yet."; echo; } ;;
+    *) die "$(t "모르는 값입니다: $1" "Unknown value: $1")" "$(t 사용법 Usage)" "sudo remote-browser logs [login|all]" ;;
   esac | if [ -t 1 ] && command -v less >/dev/null; then less +G; else cat; fi
-  echo "파일 위치: $LOG_DIR" >&2
+  hint "$(t "파일 위치" "Files")" "$LOG_DIR" >&2
 }
 
 in_server() {
-  [ -n "$(docker ps -q --filter "name=^$NAME\$" 2>/dev/null)" ] || die "remote-browser가 실행 중이 아닙니다. 시작하세요: sudo remote-browser start"
-  docker exec -u app -e XDG_RUNTIME_DIR=/tmp/runtime-app "$NAME" remote-browser "$@"
+  [ -n "$(docker ps -q --filter "name=^$NAME\$" 2>/dev/null)" ] || die "$(t "Remote Browser가 실행 중이 아닙니다" "Remote Browser is not running")" "$(t 시작하려면 "To start")" "sudo remote-browser start"
+  docker exec -u app -e XDG_RUNTIME_DIR=/tmp/runtime-app -e "LOG_LANG=$UI" "$NAME" remote-browser "$@"
 }
 
 cmd_blocked() {
   need_root blocked
-  local list
+  local list n first
   list=$(in_server blocked)
-  if [ -z "$list" ]; then echo "차단된 주소가 없습니다."; return; fi
-  echo "차단된 시각           주소"
-  echo "$list"
-  echo "풀려면: sudo remote-browser unblock <주소> (모두: all)"
+  echo
+  if [ -z "$list" ]; then ok "$(t "차단된 주소가 없습니다" "No addresses are blocked")"; echo; return; fi
+  n=$(wc -l <<<"$list") first=$(awk 'NR == 1 { print $3 }' <<<"$list")
+  line "$B$(t "차단된 주소 ${n}개" "$n blocked address$([ "$n" = 1 ] || echo es)")$N"
+  echo
+  line "$D$(pad "$(t 주소 Address)" 28)$(t "차단된 시각" "Blocked at")$N"
+  awk '{ printf "  %-28s%s %s\n", $3, $1, substr($2, 1, 5) }' <<<"$list"
+  echo
+  hint "$(t 풀려면 "To unblock")" "sudo remote-browser unblock $first"
+  if [ "$n" -gt 1 ]; then hint "$(t "모두 풀기" "All      ")" "sudo remote-browser unblock all"; fi
+  echo
 }
 
 cmd_unblock() {
   need_root unblock
-  [ -n "${1:-}" ] || die "해제할 주소를 적으세요. 목록 보기: sudo remote-browser blocked"
-  in_server unblock "$1"
+  local out l
+  [ -n "${1:-}" ] || die "$(t "해제할 주소를 적으세요" "Give the address to unblock")" "$(t "차단된 주소 보기" "Show blocked addresses")" "sudo remote-browser blocked"
+  if ! out=$(in_server unblock "$1" 2>&1); then die "$out" "$(t "차단된 주소 보기" "Show blocked addresses")" "sudo remote-browser blocked"; fi
+  echo
+  while IFS= read -r l; do ok "$l"; done <<<"$out"
+  echo
 }
 
 cmd_run() {
+  IN_SERVICE=1
   need_conf
   install -d -m 750 -g adm "$LOG_DIR" 2>/dev/null || install -d -m 700 "$LOG_DIR"
   umask 027
@@ -469,7 +768,7 @@ cmd_run() {
   local port args
   port=$(get PORT 8080)
   args=(--rm --name "$NAME" --shm-size 1g --security-opt seccomp=unconfined
-    --env-file "$CONF" -e "PORT=$port" -v "$NAME:/data"
+    --env-file "$CONF" -e "PORT=$port" -e "LOG_LANG=$UI" -v "$NAME:/data"
     -p "$port:$port/tcp" -p "$port:$port/udp")
   if [ "$(get GPU auto)" != off ] && compgen -G '/dev/dri/renderD*' >/dev/null; then
     args+=(--device /dev/dri)
@@ -478,19 +777,19 @@ cmd_run() {
   ws=$(get WORKSPACE)
   if [ -n "$ws" ]; then
     # 설정 파일을 직접 고친 경우도 같은 기준으로 확인한다.
-    ws=$(realpath -e -- "$ws" 2>/dev/null) && [ -d "$ws" ] && why=$(workspace_problem "$ws") || why="폴더를 찾지 못했습니다: $(get WORKSPACE)"
+    ws=$(realpath -e -- "$ws" 2>/dev/null) && [ -d "$ws" ] && why=$(workspace_problem "$ws") || why=$(t "폴더를 찾지 못했습니다: $(get WORKSPACE)" "Folder not found: $(get WORKSPACE)")
     if [ -z "$why" ]; then args+=(--mount "type=bind,src=$ws,dst=/workspace" -e WORKSPACE_DIR=/workspace)
-    else echo "서버 폴더를 연결하지 않고 시작합니다. $why"; fi
+    else t "서버 폴더를 연결하지 않고 시작합니다. $why" "Starting without the server folder. $why"; echo; fi
   fi
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   case "$(get LAN on)" in
     on) lan_clear; docker network rm "$NAME" >/dev/null 2>&1 || true ;;
     off)
       # 막지 못하면 열린 채로 시작하지 않는다.
-      why=$(lan_block 2>&1) || die "내부망을 차단하지 못해 시작하지 않습니다. $why"
+      why=$(lan_block 2>&1) || die "$(t "내부망을 차단하지 못해 시작하지 않습니다. $why" "Not starting because the LAN could not be blocked. $why")"
       args+=(--network "$NAME")
-      echo "내부망 차단: 켜짐" ;;
-    *) die "설정의 LAN은 on 또는 off여야 합니다: $(get LAN)" ;;
+      t "내부망 차단: 켜짐" "LAN access: blocked"; echo ;;
+    *) die "$(t "설정의 LAN은 on 또는 off여야 합니다: $(get LAN)" "LAN in the settings must be on or off: $(get LAN)")" ;;
   esac
   if [ "$(get GPU auto)" != off ] && nvidia_driver; then
     # 도구가 없거나 드라이버와 맞지 않으면 컨테이너가 아예 시작되지 않으므로 먼저 확인한다.
@@ -507,14 +806,12 @@ cmd_run() {
 
 case "${1:-}" in
   setup) cmd_setup ;;
-  start | restart)
-    need_root "$1"; need_conf
-    systemctl reset-failed "$SERVICE" 2>/dev/null || true
-    systemctl "$1" --no-block "$SERVICE"; sleep 1; wait_ready ;;
-  stop) need_root stop; systemctl stop "$SERVICE"; echo "중지했습니다." ;;
-  status)
-    if systemctl is-active --quiet "$SERVICE"; then echo "실행 중"; if [ -r "$CONF" ]; then show_url; [ "$(get LAN on)" = on ] || echo "내부망 차단: 켜짐"; fi
-    else echo "중지됨"; exit 3; fi ;;
+  start | restart) need_root "$1"; need_conf; echo; launch "$1" ;;
+  stop)
+    need_root stop; echo
+    task "$(t 중지 Stop)" systemctl stop "$SERVICE" || die "$(t "중지하지 못했습니다" "Could not stop Remote Browser")"
+    echo; hint "$(t "다시 시작하려면" "To start again")" "sudo remote-browser start"; echo ;;
+  status) cmd_status ;;
   logs) cmd_logs "${2:-}" ;;
   cloudflare) cmd_cloudflare "${2:-}" ;;
   blocked) cmd_blocked ;;
@@ -523,12 +820,19 @@ case "${1:-}" in
   gpu) cmd_gpu "${2:-}" ;;
   workspace) cmd_workspace "${2:-}" ;;
   lan) cmd_lan "${2:-}" ;;
-  config) need_root config; need_conf; "${EDITOR:-nano}" "$CONF"; echo "적용하려면: sudo remote-browser restart" ;;
+  config)
+    need_root config; need_conf
+    if [ -n "$USER_LC_ALL" ]; then LC_ALL=$USER_LC_ALL; else unset LC_ALL; fi
+    "${EDITOR:-nano}" "$CONF"
+    echo; hint "$(t 적용하려면 "To apply")" "sudo remote-browser restart"; echo ;;
   nvidia) cmd_nvidia ;;
   reset) cmd_reset ;;
   _pull) cmd_pull ;;
   _run) cmd_run ;;
   _clean) lan_clear; docker network rm "$NAME" >/dev/null 2>&1 || true ;;
+  _installed)
+    echo; ok "$(t "Remote Browser를 설치했습니다" "Remote Browser is installed")"
+    echo; hint "$(t "  이제 실행하세요" "  Next, run")" "sudo remote-browser setup"; echo ;;
   "" | -h | --help | help) usage ;;
-  *) usage >&2; exit 2 ;;
+  *) die "$(t "모르는 명령입니다: $1" "Unknown command: $1")" "$(t "명령 목록" "All commands")" "remote-browser help" ;;
 esac

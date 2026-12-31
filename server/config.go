@@ -49,7 +49,7 @@ func envInt(k string, def, lo, hi int) int {
 	}
 	v, err := strconv.Atoi(s)
 	if err != nil || v < lo || v > hi {
-		log.Fatalf("%s=%q 값이 잘못되었습니다 (%d~%d 사이의 숫자)", k, s, lo, hi)
+		log.Fatalf(tr("%s=%q 값이 잘못되었습니다 (%d~%d 사이의 숫자)", "%s=%q is not valid (use a number from %d to %d)"), k, s, lo, hi)
 	}
 	return v
 }
@@ -64,7 +64,7 @@ func envBool(k string, def bool) bool {
 	case "0", "false", "off", "no":
 		return false
 	default:
-		log.Fatalf("%s=%q 값이 잘못되었습니다 (true 또는 false)", k, s)
+		log.Fatalf(tr("%s=%q 값이 잘못되었습니다 (true 또는 false)", "%s=%q is not valid (use true or false)"), k, s)
 		return def
 	}
 }
@@ -103,7 +103,7 @@ func loadConfig() *Config {
 	if f := env("PASSWORD_FILE", ""); f != "" {
 		b, err := os.ReadFile(f)
 		if err != nil {
-			log.Fatalf("PASSWORD_FILE을 읽을 수 없습니다: %v", err)
+			log.Fatalf(tr("PASSWORD_FILE을 읽을 수 없습니다: %v", "Could not read PASSWORD_FILE: %v"), err)
 		}
 		c.Password = strings.TrimRight(string(b), "\r\n")
 	}
@@ -123,12 +123,12 @@ func generatedPassword(path string) string {
 		rand.Read(b)
 		pw = strings.ToLower(base32.StdEncoding.EncodeToString(b))
 		if err := os.WriteFile(path, []byte(pw+"\n"), 0o600); err != nil {
-			log.Printf("생성한 비밀번호를 저장하지 못했습니다: %v", err)
+			log.Printf(tr("생성한 비밀번호를 저장하지 못했습니다: %v", "Could not save the generated password: %v"), err)
 		}
 	}
 	log.Printf("==============================================")
-	log.Printf("  PASSWORD를 지정하지 않아 자동 생성했습니다")
-	log.Printf("  로그인 비밀번호: %s", pw)
+	log.Print(tr("  PASSWORD를 지정하지 않아 자동 생성했습니다", "  PASSWORD is not set, so one was generated"))
+	log.Printf(tr("  로그인 비밀번호: %s", "  Login password: %s"), pw)
 	log.Printf("==============================================")
 	return pw
 }

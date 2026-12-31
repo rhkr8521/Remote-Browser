@@ -267,7 +267,7 @@ func (in *Input) paste(s string) {
 		cmd := in.sc.cmd("xclip", "-selection", "clipboard", "-in")
 		cmd.Stdin = bytes.NewReader([]byte(s))
 		if err := cmd.Run(); err != nil {
-			log.Printf("클립보드 설정 실패: %v", err)
+			log.Printf(tr("클립보드 설정 실패: %v", "Could not set the clipboard: %v"), err)
 			return
 		}
 	}

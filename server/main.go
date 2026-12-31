@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,19 +100,19 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "blocked" || os.Args[1] == "unblock") {
+	if len(os.Args) > 1 && slices.Contains([]string{"blocked", "unblock", "status"}, os.Args[1]) {
 		os.Exit(runAdmin(os.Args[1:]))
 	}
 	gstInit()
 	if len(os.Args) > 1 && os.Args[1] == "bench" {
 		p := chooseEncoder(env("ENCODER", "auto"), envInt("FPS", 60, 5, 120))
-		fmt.Printf("선택: %s, %d fps, 최대 %d 픽셀\n", p.Enc.Name, p.FPS, p.MaxPixels)
+		fmt.Printf(tr("선택: %s, %d fps, 최대 %d 픽셀\n", "Selected: %s, %d fps, up to %d pixels\n"), p.Enc.Name, p.FPS, p.MaxPixels)
 		return
 	}
 	cfg := loadConfig()
 	tlsCfg, err := loadTLS(cfg)
 	if err != nil {
-		log.Fatalf("TLS 인증서 오류: %v", err)
+		log.Fatalf(tr("TLS 인증서 오류: %v", "TLS certificate error: %v"), err)
 	}
 	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
@@ -125,7 +126,7 @@ func main() {
 	udp.SetReadBuffer(1 << 20)
 
 	profile := chooseEncoder(cfg.Encoder, cfg.FPS)
-	log.Printf("영상: %s, %d fps", profile.Enc.Name, profile.FPS)
+	log.Printf(tr("영상: %s, %d fps", "Video: %s, %d fps"), profile.Enc.Name, profile.FPS)
 	desktop, err := startDesktop(cfg, profile.FPS)
 	if err != nil {
 		log.Fatal(err)
@@ -143,10 +144,10 @@ func main() {
 	}
 	s.auth.failFile = filepath.Join(cfg.DataDir, "auth", "fails.json")
 	s.auth.loadFails()
-	go s.auth.serveAdmin()
+	go s.serveAdmin()
 	s.screen.Store(desktop.screen)
 	if err := s.watch(desktop.screen); err != nil {
-		log.Fatalf("X 이벤트 오류: %v", err)
+		log.Fatalf(tr("X 이벤트 오류: %v", "X event error: %v"), err)
 	}
 	stream.start()
 	go s.monitor()
@@ -158,14 +159,14 @@ func main() {
 	httpSrv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(quiet{}, "", 0)}
 	go func() { log.Fatal(httpSrv.Serve(web)) }()
 	if !cfg.Auth {
-		log.Print("경고: 로그인이 꺼져 있습니다. 주소를 아는 누구나 이 브라우저를 쓸 수 있습니다.")
+		log.Print(tr("경고: 로그인이 꺼져 있습니다. 주소를 아는 누구나 이 브라우저를 쓸 수 있습니다.", "Warning: login is off. Anyone who knows the address can use this browser."))
 	}
-	log.Printf("준비 완료: http://<서버 주소>:%d (https도 같은 포트)", cfg.Port)
+	log.Printf(tr("준비 완료: http://<서버 주소>:%d (https도 같은 포트)", "Ready: http://<server address>:%d (https on the same port)"), cfg.Port)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	<-sig
-	log.Print("종료 중...")
+	log.Print(tr("종료 중...", "Shutting down..."))
 	var wg sync.WaitGroup
 	if cfg.Apps {
 		wg.Add(1)
@@ -230,10 +231,10 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	ip, start := s.auth.clientIP(r), time.Now()
-	log.Printf("접속 시작 (%s)", ip)
+	log.Printf(tr("접속 시작 (%s)", "Connected (%s)"), ip)
 	go c.writeLoop()
 	c.readLoop()
-	log.Printf("접속 끝 (%s, %s)", ip, time.Since(start).Round(time.Second))
+	log.Printf(tr("접속 끝 (%s, %s)", "Disconnected (%s, %s)"), ip, time.Since(start).Round(time.Second))
 }
 
 func (c *Client) push(v any) {
@@ -325,7 +326,7 @@ func (c *Client) handle(m *message) {
 		s.setSize(m.W, m.H)
 		p, sdp, err := s.stream.connect(m.SDP, s.hostIPs(m.Host), c.relay, func() {})
 		if err != nil {
-			log.Printf("연결 협상 실패: %v", err)
+			log.Printf(tr("연결 협상 실패: %v", "Could not negotiate the connection: %v"), err)
 			c.push(map[string]any{"t": "error"})
 			return
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -60,9 +61,9 @@ func (d *Desktop) keepFunc(sc *Screen, name string, command func() []string) {
 			if stop {
 				return
 			}
-			log.Printf("%s 종료됨 (%v), 다시 시작합니다", name, err)
+			log.Printf(tr("%s 종료됨 (%v), 다시 시작합니다", "%s exited (%v), restarting"), name, err)
 			if name == screenProc || name == appScreenProc {
-				log.Fatal("가상 화면이 종료되어 컨테이너를 다시 시작합니다")
+				log.Fatal(tr("가상 화면이 종료되어 컨테이너를 다시 시작합니다", "The virtual display exited, restarting the container"))
 			}
 			if time.Since(start) < 5*time.Second {
 				time.Sleep(2 * time.Second)
@@ -77,7 +78,7 @@ func mesaEnv() []string {
 	return append(os.Environ(), "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json", "__GLX_VENDOR_LIBRARY_NAME=mesa")
 }
 
-const screenProc, appScreenProc = "가상 화면", "앱 화면"
+var screenProc, appScreenProc, appWM = tr("가상 화면", "Virtual display"), tr("앱 화면", "App display"), tr("앱 openbox", "App openbox")
 
 // renderNode는 Chrome이 그리는 데 쓸 GPU를 찾는다. NVIDIA 드라이버는 가상 화면과
 // 버퍼를 나눠 쓰지 못하므로 뺀다.
@@ -148,18 +149,18 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}, screen: sc}
 	sc.clean()
 	if err := writeXauth(cfg.Apps); err != nil {
-		return nil, fmt.Errorf("화면 접근 키를 만들 수 없습니다: %w", err)
+		return nil, fmt.Errorf(tr("화면 접근 키를 만들 수 없습니다: %w", "could not create the display access key: %w"), err)
 	}
 	server := xvfb(sc.display, os.Getenv("XAUTHORITY"))
 	if cfg.ChromeGPU {
 		if d.node = renderNode(); d.node == "" {
 			d.gpuNote = "nodevice"
-			log.Print("Chrome 그리기에 쓸 수 있는 Intel/AMD GPU가 없어 CPU로 그립니다")
+			log.Print(tr("Chrome 그리기에 쓸 수 있는 Intel/AMD GPU가 없어 CPU로 그립니다", "No Intel/AMD GPU can draw Chrome, using the CPU"))
 		} else if gpu := gpuScreen(sc.display, d.node); works(sc, gpu) {
 			server, sc.output = gpu, "VNC-0"
 		} else {
 			d.node, d.gpuNote = "", "failed"
-			log.Print("GPU 가상 화면을 시작할 수 없어 CPU로 그립니다")
+			log.Print(tr("GPU 가상 화면을 시작할 수 없어 CPU로 그립니다", "Could not start the GPU display, drawing with the CPU"))
 		}
 	}
 	if !cfg.ChromeGPU && renderNode() != "" {
@@ -167,7 +168,7 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 	}
 	d.keep(sc, screenProc, server...)
 	if !sc.ready(100) {
-		return nil, fmt.Errorf("가상 화면이 시작되지 않았습니다")
+		return nil, errors.New(tr("가상 화면이 시작되지 않았습니다", "the virtual display did not start"))
 	}
 	sc.setup(1920, 1080, fps)
 
@@ -185,11 +186,11 @@ func (d *Desktop) startAppScreen() (*Screen, error) {
 		d.keep(sc, appScreenProc, xvfb(appDisplay, os.Getenv("XAUTHORITY"))...)
 	}
 	if !sc.ready(100) {
-		return nil, fmt.Errorf("가상 화면이 시작되지 않았습니다")
+		return nil, errors.New(tr("가상 화면이 시작되지 않았습니다", "the virtual display did not start"))
 	}
 	sc.setup(1920, 1080, 60)
-	if d.pid("앱 openbox") == 0 {
-		d.keep(sc, "앱 openbox", "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
+	if d.pid(appWM) == 0 {
+		d.keep(sc, appWM, "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
 	}
 	return sc, nil
 }
@@ -212,7 +213,7 @@ func (d *Desktop) startChrome() {
 	args := []string{"google-chrome-stable", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
 		"--start-maximized", "--hide-crash-restore-bubble", "--password-store=basic", "--lang=" + d.cfg.Lang}
 	if exec.Command("unshare", "-U", "true").Run() != nil {
-		log.Print("경고: Chrome 보안 샌드박스를 켤 수 없습니다. --security-opt seccomp=unconfined 옵션으로 실행하세요.")
+		log.Print(tr("경고: Chrome 보안 샌드박스를 켤 수 없습니다. --security-opt seccomp=unconfined 옵션으로 실행하세요.", "Warning: the Chrome security sandbox cannot be enabled. Run with --security-opt seccomp=unconfined."))
 		args = append(args, "--no-sandbox", "--test-type")
 	}
 	var fs syscall.Statfs_t
@@ -252,12 +253,12 @@ func (d *Desktop) checkGPU() {
 			ok = 0
 		}
 		if ok >= 5 {
-			log.Printf("Chrome 그리기: GPU (%s)", d.node)
+			log.Printf(tr("Chrome 그리기: GPU (%s)", "Drawing Chrome with the GPU (%s)"), d.node)
 			d.watchGPU()
 			break
 		}
 	}
-	log.Print("Chrome이 GPU로 그리지 못해 CPU 방식으로 다시 시작합니다")
+	log.Print(tr("Chrome이 GPU로 그리지 못해 CPU 방식으로 다시 시작합니다", "Chrome could not draw with the GPU, restarting with the CPU"))
 	d.mu.Lock()
 	d.node, d.gpuNote = "", "failed"
 	c := d.procs["Chrome"]
@@ -283,7 +284,7 @@ func (d *Desktop) watchGPU() {
 			continue
 		}
 		if last != "" {
-			log.Print("Chrome의 GPU 프로세스가 비정상 종료되어 다시 시작됐습니다")
+			log.Print(tr("Chrome의 GPU 프로세스가 비정상 종료되어 다시 시작됐습니다", "Chrome's GPU process crashed and was restarted"))
 			crashes = append(crashes, time.Now())
 			if n := len(crashes); n >= 2 && time.Since(crashes[n-2]) < 10*time.Minute {
 				return

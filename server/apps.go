@@ -82,7 +82,7 @@ func (h *appHost) run(args []string) {
 	up := exec.Command("claude-update")
 	up.Stdout, up.Stderr = os.Stdout, os.Stderr
 	if err := up.Run(); err != nil {
-		log.Printf("Claude를 내려받지 못했습니다: %v", err)
+		log.Printf(tr("Claude를 내려받지 못했습니다: %v", "Could not download Claude: %v"), err)
 		set("failed", nil)
 		return
 	}
@@ -93,7 +93,7 @@ func (h *appHost) run(args []string) {
 	}
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		log.Printf("Claude 실행 실패: %v", err)
+		log.Printf(tr("Claude 실행 실패: %v", "Could not start Claude: %v"), err)
 		set("failed", nil)
 		return
 	}
@@ -106,7 +106,7 @@ func (h *appHost) run(args []string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	syscall.Kill(group, syscall.SIGKILL)
-	log.Printf("Claude 종료됨 (%v)", err)
+	log.Printf(tr("Claude 종료됨 (%v)", "Claude exited (%v)"), err)
 	h.mu.Lock()
 	quit := h.quit
 	h.mu.Unlock()
@@ -146,7 +146,7 @@ func (h *appHost) stop() {
 func runAppHost() {
 	ln, err := listenUnix(appsSocket)
 	if err != nil {
-		log.Fatalf("앱 실행기 오류: %v", err)
+		log.Fatalf(tr("앱 실행기 오류: %v", "App launcher error: %v"), err)
 	}
 	h := &appHost{state: "stopped"}
 	mux := http.NewServeMux()
@@ -182,7 +182,7 @@ func openLink(addr string) error {
 		return err
 	}
 	if s, _ := bufio.NewReader(c).ReadString('\n'); s != "ok\n" {
-		return errors.New("열 수 없는 주소입니다")
+		return errors.New(tr("열 수 없는 주소입니다", "this address cannot be opened"))
 	}
 	return nil
 }
@@ -221,7 +221,7 @@ func askHost(method, path, body string) (string, error) {
 	defer r.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(r.Body, 100))
 	if err == nil && r.StatusCode != 200 {
-		err = fmt.Errorf("상태 %d", r.StatusCode)
+		err = fmt.Errorf(tr("상태 %d", "status %d"), r.StatusCode)
 	}
 	return string(bytes.TrimSpace(b)), err
 }
@@ -229,7 +229,7 @@ func askHost(method, path, body string) (string, error) {
 func (s *Server) listenOpen() {
 	ln, err := listenUnix(openSocket)
 	if err != nil {
-		log.Printf("앱과 Chrome을 잇는 기능을 켤 수 없습니다: %v", err)
+		log.Printf(tr("앱과 Chrome을 잇는 기능을 켤 수 없습니다: %v", "Could not connect apps with Chrome: %v"), err)
 		return
 	}
 	for {
@@ -282,7 +282,7 @@ func (s *Server) openApp(link string) error {
 			err = s.watch(sc)
 		}
 		if err != nil {
-			log.Printf("앱 화면을 만들 수 없습니다: %v", err)
+			log.Printf(tr("앱 화면을 만들 수 없습니다: %v", "Could not create the app screen: %v"), err)
 			return err
 		}
 		s.app = sc
@@ -290,7 +290,7 @@ func (s *Server) openApp(link string) error {
 	s.wantApp.Store(true)
 	state, _ := askHost("GET", "/state", "")
 	if _, err := askHost("POST", "/open", link); err != nil {
-		log.Printf("앱을 열 수 없습니다: %v", err)
+		log.Printf(tr("앱을 열 수 없습니다: %v", "Could not open the app: %v"), err)
 		return err
 	}
 	if state == "running" && s.app.visible.Load() { // 끝나는 중이면 새 창이 뜰 때까지 기다린다

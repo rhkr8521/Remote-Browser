@@ -67,7 +67,7 @@ func (sc *Screen) resize(w, h, hz int) bool {
 	sc.cmd("xrandr", append([]string{"--newmode"}, line...)...).Run()
 	sc.cmd("xrandr", "--addmode", sc.output, mode).Run()
 	if out, err := sc.cmd("xrandr", "--output", sc.output, "--mode", mode).CombinedOutput(); err != nil {
-		log.Printf("화면 크기 %s 변경 실패: %s", mode, strings.TrimSpace(string(out)))
+		log.Printf(tr("화면 크기 %s 변경 실패: %s", "Could not change the screen size to %s: %s"), mode, strings.TrimSpace(string(out)))
 		return false
 	}
 	sc.w, sc.h, sc.hz = w, h, hz

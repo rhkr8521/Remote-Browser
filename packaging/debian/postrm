@@ -5,5 +5,8 @@ if [ -d /run/systemd/system ]; then
 fi
 if [ "$1" = purge ]; then
   rm -rf /etc/remote-browser /var/log/remote-browser
-  echo "브라우저 데이터는 남아 있습니다. 지우려면: sudo docker volume rm remote-browser"
+  case "${LC_ALL:-${LC_MESSAGES:-$LANG}}" in
+    ko*) echo "브라우저 데이터는 남아 있습니다. 지우려면: sudo docker volume rm remote-browser" ;;
+    *) echo "Your browser data is still here. To delete it: sudo docker volume rm remote-browser" ;;
+  esac
 fi

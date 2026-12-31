@@ -46,7 +46,7 @@ func (a *Auth) loadFails() {
 		return
 	}
 	if err := json.Unmarshal(b, &a.fails); err != nil || a.fails == nil {
-		log.Printf("차단 목록을 읽지 못해 새로 시작합니다: %v", err)
+		log.Printf(tr("차단 목록을 읽지 못해 새로 시작합니다: %v", "Could not read the block list, starting a new one: %v"), err)
 		a.fails = map[string]*failure{}
 	}
 }
@@ -74,7 +74,7 @@ func (a *Auth) save() {
 		err = os.Rename(tmp, a.failFile)
 	}
 	if err != nil {
-		log.Printf("차단 목록을 저장하지 못했습니다: %v", err)
+		log.Printf(tr("차단 목록을 저장하지 못했습니다: %v", "Could not save the block list: %v"), err)
 	}
 }
 
@@ -122,14 +122,14 @@ func (a *Auth) unblock(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(freed) == 0 {
-		http.Error(w, "차단된 주소가 아닙니다.", http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	a.save()
 	sort.Strings(freed)
 	for _, k := range freed {
-		log.Printf("차단 해제 (%s)", k)
-		fmt.Fprintf(w, "차단을 해제했습니다: %s\n", k)
+		log.Printf(tr("차단 해제 (%s)", "Unblocked (%s)"), k)
+		fmt.Fprintln(w, k)
 	}
 }
 
@@ -138,39 +138,65 @@ func adminSocket() string {
 	return filepath.Join(env("XDG_RUNTIME_DIR", "/tmp/runtime-app"), "admin.sock")
 }
 
-func (a *Auth) serveAdmin() {
+// adminStatus는 서버의 관리 명령이 읽기 쉽게 한 줄에 한 값씩 알려 준다.
+func (s *Server) adminStatus(w http.ResponseWriter, _ *http.Request) {
+	enc := s.stream.enc.Load()
+	draw, _ := s.desktop.drawInfo()
+	s.auth.mu.Lock()
+	blocked := 0
+	for _, f := range s.auth.fails {
+		if f.Blocked {
+			blocked++
+		}
+	}
+	s.auth.mu.Unlock()
+	fmt.Fprintf(w, "encoder=%s\nencoder_gpu=%s\ndraw_gpu=%s\nblocked=%d\n", enc.Name, enc.maker(), draw, blocked)
+}
+
+func (s *Server) serveAdmin() {
 	ln, err := listenUnix(adminSocket())
 	if err != nil {
-		log.Printf("관리 명령을 받을 수 없습니다: %v", err)
+		log.Printf(tr("관리 명령을 받을 수 없습니다: %v", "Could not accept admin commands: %v"), err)
 		return
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /blocked", a.blockedList)
-	mux.HandleFunc("POST /unblock", a.unblock)
-	log.Printf("관리 명령 오류: %v", http.Serve(ln, mux))
+	mux.HandleFunc("GET /blocked", s.auth.blockedList)
+	mux.HandleFunc("GET /status", s.adminStatus)
+	mux.HandleFunc("POST /unblock", s.auth.unblock)
+	log.Printf(tr("관리 명령 오류: %v", "Admin command error: %v"), http.Serve(ln, mux))
 }
 
 func runAdmin(args []string) int {
 	c := http.Client{Timeout: 5 * time.Second, Transport: unixTransport(adminSocket())}
 	var r *http.Response
 	var err error
-	if args[0] == "blocked" {
-		r, err = c.Get("http://admin/blocked")
+	if args[0] != "unblock" {
+		r, err = c.Get("http://admin/" + args[0])
 	} else if len(args) > 1 {
 		r, err = c.Post("http://admin/unblock?ip="+url.QueryEscape(args[1]), "", nil)
 	} else {
-		fmt.Fprintln(os.Stderr, "해제할 주소를 적으세요 (모두: all)")
+		fmt.Fprintln(os.Stderr, tr("해제할 주소를 적으세요 (모두: all)", "Give the address to unblock (or: all)"))
 		return 2
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "서버에 연결할 수 없습니다:", err)
+		fmt.Fprintln(os.Stderr, tr("서버에 연결할 수 없습니다:", "Could not reach the server:"), err)
 		return 1
 	}
 	defer r.Body.Close()
 	b, _ := io.ReadAll(r.Body)
-	if r.StatusCode != 200 {
-		fmt.Fprintln(os.Stderr, strings.TrimSpace(string(b)))
+	if args[0] == "unblock" && r.StatusCode == http.StatusNotFound {
+		fmt.Fprintln(os.Stderr, tr("차단된 주소가 아닙니다.", "This address is not blocked."))
 		return 1
+	}
+	if r.StatusCode != 200 {
+		fmt.Fprintln(os.Stderr, r.Status)
+		return 1
+	}
+	if args[0] == "unblock" {
+		for _, k := range strings.Fields(string(b)) {
+			fmt.Printf(tr("차단을 해제했습니다: %s\n", "Unblocked: %s\n"), k)
+		}
+		return 0
 	}
 	os.Stdout.Write(b)
 	return 0

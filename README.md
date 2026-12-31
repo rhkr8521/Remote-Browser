@@ -26,6 +26,8 @@ sudo remote-browser setup
 
 ### 관리
 
+명령어 화면과 로그는 서버의 시스템 언어가 한국어면 한국어로, 그 외에는 영어로 나옵니다. 영어 서버에서 처음 설정하면 원격 Chrome의 언어도 영어, 시간대는 서버와 같게 정해집니다(`BROWSER_LANG`, `TZ`).
+
 | 명령 | 하는 일 |
 | --- | --- |
 | `sudo remote-browser status` | 상태와 접속 주소 보기 |

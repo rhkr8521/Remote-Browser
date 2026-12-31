@@ -142,7 +142,7 @@ func (s *Streamer) videoLoop() {
 			continue
 		}
 		if err := s.captureVideo(pack); err != nil {
-			log.Printf("영상 캡처 오류, 다시 시작합니다: %v", err)
+			log.Printf(tr("영상 캡처 오류, 다시 시작합니다: %v", "Video capture error, restarting: %v"), err)
 			time.Sleep(time.Second)
 		}
 	}
@@ -205,14 +205,14 @@ func (s *Streamer) audioLoop() {
 		s.waitForPeers()
 		p, err := NewPipeline(desc)
 		if err != nil {
-			log.Printf("소리 캡처 오류: %v", err)
+			log.Printf(tr("소리 캡처 오류: %v", "Audio capture error: %v"), err)
 			time.Sleep(time.Second)
 			continue
 		}
 		for !s.idle() {
 			f, err := p.Pull(200)
 			if err != nil {
-				log.Printf("소리 캡처 오류, 다시 시작합니다: %v", err)
+				log.Printf(tr("소리 캡처 오류, 다시 시작합니다: %v", "Audio capture error, restarting: %v"), err)
 				time.Sleep(time.Second)
 				break
 			}
@@ -271,11 +271,11 @@ func (s *Streamer) connect(offer string, hostIPs []string, relay []iceServer, on
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
 			if pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair(); err == nil && pair != nil {
-				how := "직접"
+				how := tr("직접", "direct")
 				if pair.Local.Typ == webrtc.ICECandidateTypeRelay || pair.Remote.Typ == webrtc.ICECandidateTypeRelay {
-					how = "중계"
+					how = tr("중계", "relayed")
 				}
-				log.Printf("영상 연결됨 (%s, %s)", pair.Local.Protocol, how)
+				log.Printf(tr("영상 연결됨 (%s, %s)", "Video connected (%s, %s)"), pair.Local.Protocol, how)
 			}
 			s.mu.Lock()
 			s.peers[p] = struct{}{}
@@ -337,7 +337,7 @@ func (p *Peer) probe(d *webrtc.DataChannel) {
 func (p *Peer) addCandidate(c string) {
 	mid, line := "0", uint16(0)
 	if err := p.pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: c, SDPMid: &mid, SDPMLineIndex: &line}); err != nil {
-		log.Printf("연결 주소를 쓸 수 없습니다: %v", err)
+		log.Printf(tr("연결 주소를 쓸 수 없습니다: %v", "Could not use the connection address: %v"), err)
 	}
 }
 

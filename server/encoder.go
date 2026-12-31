@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -102,7 +103,7 @@ func (e Encoder) measure() (float64, error) {
 		n++
 	}
 	if n < 5 {
-		return 0, fmt.Errorf("프레임이 나오지 않음")
+		return 0, errors.New(tr("프레임이 나오지 않음", "no frames produced"))
 	}
 	return float64(n-1) / time.Since(start).Seconds(), nil
 }
@@ -139,11 +140,11 @@ func chooseEncoder(want string, fps int) VideoProfile {
 			}
 			v, err := e.measure()
 			if err != nil {
-				log.Printf("인코더 %-10s 사용 불가 (%s)", e.Name, strings.TrimSpace(err.Error()))
+				log.Printf(tr("인코더 %-10s 사용 불가 (%s)", "Encoder %-10s not usable (%s)"), e.Name, strings.TrimSpace(err.Error()))
 				continue
 			}
 			e.fps = v
-			log.Printf("인코더 %-10s 1080p %.0f fps", e.Name, v)
+			log.Printf(tr("인코더 %-10s 1080p %.0f fps", "Encoder %-10s 1080p %.0f fps"), e.Name, v)
 			if best == nil || v > best.fps {
 				best = &e
 			}
@@ -162,11 +163,11 @@ func chooseEncoder(want string, fps int) VideoProfile {
 	cpu := measure(false)
 	if cpu == nil {
 		if want != "auto" {
-			log.Printf("ENCODER=%s 를 쓸 수 없어 자동 선택으로 바꿉니다", want)
+			log.Printf(tr("ENCODER=%s 를 쓸 수 없어 자동 선택으로 바꿉니다", "ENCODER=%s cannot be used, choosing automatically"), want)
 			return chooseEncoder("auto", fps)
 		}
 		if gpu == nil {
-			log.Fatal("사용할 수 있는 H.264 인코더가 없습니다")
+			log.Fatal(tr("사용할 수 있는 H.264 인코더가 없습니다", "No usable H.264 encoder"))
 		}
 		return profile(*gpu, "")
 	}
