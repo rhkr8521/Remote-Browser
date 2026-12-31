@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const ko = navigator.language.startsWith('ko');
 document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
-  user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그 정보', logout: '로그아웃',
+  user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
   apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
     wait: (n) => `${n} 앱을 여는 중입니다. 처음에는 내려받느라 몇 분 걸릴 수 있습니다. 준비되면 화면이 바뀝니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
   wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, blocked: (ip) => `로그인을 여러 번 틀려 이 주소(${ip})가 차단됐습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${ip}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
@@ -19,15 +19,15 @@ const T = ko ? {
     pick: '원격 Chrome이 파일을 기다립니다.', pickDir: '원격 Chrome이 폴더를 기다립니다.', choose: '파일 고르기', chooseDir: '폴더 고르기', cancel: '취소',
     up: (n, p) => `파일 ${n}개 올리는 중 ${p}%`, fail: '파일을 올리지 못했습니다. 연결을 확인하고 다시 시도하세요.', space: '서버의 디스크 공간이 부족해 파일을 올리지 못했습니다.', bad: (n) => `이름 때문에 올릴 수 없는 파일입니다: ${n}`,
   },
-  menu: '도구 막대', keyboard: '키보드',
+  menu: '메뉴', keyboard: '키보드', appsTitle: '앱', hintMouse: '마우스를 오른쪽 아래 구석으로 가져가면 메뉴 단추가 나옵니다.', hintTouch: '이 손잡이를 누르면 메뉴가 열립니다. 화면을 건드리면 잠깐 나타납니다.',
   gone: '열려 있는 Chrome 창이 없습니다.', openChrome: 'Chrome 열기',
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
   relay: '영상을 중계하는 서버(TURN)에 연결되지 않습니다. 이 네트워크가 막고 있거나 서버의 인터넷 연결에 문제가 있을 수 있습니다.',
   tunnel: '영상 연결이 되지 않습니다. Cloudflare 터널로 접속했다면 영상 중계를 설정해야 합니다. 서버에서 실행하세요: sudo remote-browser cloudflare',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
-  user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug info', logout: 'Log out',
-  apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'On screen', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
+  user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
+  apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'Viewing', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
     wait: (n) => `Opening ${n}. The first time takes a few minutes to download. The screen switches when it is ready.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
   wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, blocked: (ip) => `This address (${ip}) is blocked after too many wrong logins. Unblock it on the server: sudo remote-browser unblock ${ip}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
@@ -42,7 +42,7 @@ const T = ko ? {
     pick: 'The remote Chrome is waiting for a file.', pickDir: 'The remote Chrome is waiting for a folder.', choose: 'Choose files', chooseDir: 'Choose a folder', cancel: 'Cancel',
     up: (n, p) => `Uploading ${n} ${n === 1 ? 'file' : 'files'}: ${p}%`, fail: 'The upload failed. Check your connection and try again.', space: 'The upload failed because the server is out of disk space.', bad: (n) => `This file cannot be uploaded because of its name: ${n}`,
   },
-  menu: 'Toolbar', keyboard: 'Keyboard',
+  menu: 'Menu', keyboard: 'Keyboard', appsTitle: 'Apps', hintMouse: 'Move the mouse to the bottom right corner to show the menu button.', hintTouch: 'Tap this handle to open the menu. It appears for a moment when you touch the screen.',
   gone: 'No Chrome window is open.', openChrome: 'Open Chrome',
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
   relay: 'Cannot reach the video relay (TURN). This network may block it, or the server may have lost its internet connection.',
@@ -105,6 +105,7 @@ function startScreen() {
   notice(T.connecting);
   connect();
   keys.focus();
+  showHint();
 }
 
 function notice(t) { $('notice').textContent = t || ''; }
@@ -212,6 +213,7 @@ function showVolume() {
   video.volume = vol.level / 100;
   $('volume').value = vol.off ? 0 : vol.level;
   $('volume').ariaLabel = T.volume;
+  $('level').textContent = vol.off ? 0 : vol.level;
   $('volume').ariaValueText = off ? T.muted : vol.level + '%';
   $('b-mute').ariaLabel = $('b-mute').title = off ? T.unmute : T.mute;
   $('b-mute').innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/>${off ? '<path d="m16 9 6 6m0-6-6 6"/>' : '<path d="M15.500 8.500a5 5 0 0 1 0 7"/>' + (vol.level > 50 ? '<path d="M18.500 5.500a9 9 0 0 1 0 13"/>' : '')}</svg>`;
@@ -246,18 +248,19 @@ function pos(e) {
   const clamp = (v, max) => Math.max(0, Math.min(max - 1, Math.round(v)));
   return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - top - (bh - vh * k) / 2) / k, vh) };
 }
-const onUI = (e) => e.target.closest('#bar, #touch, #unmute, #files, #gone');
+const onUI = (e) => e.target.closest('#bar, #b-menu, #unmute, #files, #gone');
 screenEl.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch') fingerMove(e);
-  else if (!onUI(e)) send({ t: 'm', ...pos(e) });
+  else { nearCorner(e); if (!onUI(e)) send({ t: 'm', ...pos(e) }); }
 });
 screenEl.addEventListener('pointerdown', (e) => {
   flushClipboard();
   setTouch(e.pointerType === 'touch');
   if (onUI(e)) return;
   e.preventDefault();
+  if (panelOpen()) return togglePanel(false); // 바깥을 누르면 닫기만 하고 원격에는 보내지 않는다
+  if (touch) peek(3000);
   unmute();
-  toggleBar(false);
   screenEl.setPointerCapture(e.pointerId);
   // 한글 조합 중에 클릭하면 조합하던 글자를 먼저 확정한다.
   if (keys.classList.contains('composing')) keys.blur();
@@ -404,18 +407,57 @@ function glide(vx, vy) {
   gliding = requestAnimationFrame(step);
 }
 
-function toggleBar(on) {
-  $('bar').classList.toggle('open', on);
-  $('b-menu').ariaExpanded = String(on);
-  if (!on) closeMenu();
+/* ---------- 메뉴 ---------- */
+// 영상을 볼 때 거슬리지 않게 평소에는 숨겨 두고, 찾을 때만 단추나 손잡이를 잠깐 보여 준다.
+let peekTimer, hintTimer;
+const panelOpen = () => !$('bar').hidden;
+function peek(ms) {
+  clearTimeout(peekTimer);
+  $('b-menu').classList.add('show');
+  peekTimer = setTimeout(() => $('b-menu').classList.remove('show'), ms);
 }
-$('b-menu').ariaLabel = T.menu;
-$('b-keys').ariaLabel = T.keyboard;
-$('b-menu').onclick = () => toggleBar(!$('bar').classList.contains('open'));
-// 누를 때 포커스가 단추로 넘어가면 키보드가 닫혔다가 다시 열린다.
-$('touch').addEventListener('pointerdown', (e) => e.preventDefault());
-$('touch').addEventListener('mousedown', (e) => e.preventDefault());
-$('b-keys').onclick = () => setKeyboard(!keyboard);
+function nearCorner(e) {
+  if (panelOpen() || e.buttons) return; // 끌고 있을 때는 방해하지 않는다
+  const x = screenEl.clientWidth - e.clientX, y = screenEl.clientHeight - e.clientY;
+  // 단추가 나온 뒤에는 구석에서 단추까지 가는 동안 사라지지 않게 한다.
+  if (x < 90 && y < ($('b-menu').classList.contains('show') ? 160 : 70)) peek(1200);
+}
+function togglePanel(on) {
+  $('bar').hidden = !on;
+  $('b-menu').ariaExpanded = String(on);
+  clearTimeout(peekTimer);
+  $('b-menu').classList.remove('show');
+  if (!on) return;
+  hideHint();
+  localStorage.setItem('menu', '1');
+  renderApps();
+}
+// 메뉴를 한 번도 열지 않은 사람에게만 접속한 직후에 알려 준다.
+function showHint() {
+  if (localStorage.getItem('menu')) return;
+  $('hint').textContent = touch ? T.hintTouch : T.hintMouse;
+  $('hint').hidden = false;
+  peek(8000);
+  hintTimer = setTimeout(hideHint, 8000);
+}
+function hideHint() { clearTimeout(hintTimer); $('hint').hidden = true; }
+$('b-menu').ariaLabel = $('b-menu').title = T.menu;
+$('b-menu').onclick = () => togglePanel(true);
+// 손잡이는 누르거나 안쪽으로 밀어도 열린다.
+let pull = null;
+$('b-menu').addEventListener('pointerdown', (e) => { pull = e.clientX; });
+$('b-menu').addEventListener('pointermove', (e) => { if (touch && pull !== null && pull - e.clientX > 14) { pull = null; togglePanel(true); } });
+for (const t of ['pointerup', 'pointercancel']) $('b-menu').addEventListener(t, () => { pull = null; });
+// 누를 때 포커스가 단추로 넘어가면 화면 키보드가 닫혔다가 다시 열린다.
+for (const id of ['b-menu', 'bar']) $(id).addEventListener('mousedown', (e) => { if (e.target.id !== 'volume') e.preventDefault(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !panelOpen()) return;
+  e.preventDefault();
+  e.stopPropagation();
+  togglePanel(false);
+  keys.focus();
+}, true);
+$('b-keys').onclick = () => { togglePanel(false); setKeyboard(!keyboard); };
 
 /* ---------- 키보드 ---------- */
 const US = {
@@ -550,9 +592,6 @@ function showGone() {
   else $('gone').hidden = true;
 }
 $('b-chrome').onclick = () => { act({ id: 'chrome' }, 'open'); keys.focus(); };
-const menu = $('apps');
-$('b-apps').textContent = 'Apps';
-function closeMenu() { menu.hidden = true; $('b-apps').ariaExpanded = 'false'; }
 async function getApps() {
   try { const r = await fetch('api/apps'); if (r.ok) return await r.json(); } catch { /* 서버가 아직 꺼져 있음 */ }
   return [];
@@ -576,42 +615,37 @@ function waitApp(a) {
   }, 2000);
 }
 async function openApp(a) {
-  closeMenu();
+  togglePanel(false);
   keys.focus();
   if (a.active && a.id !== 'chrome') return;
   if (a.id !== 'chrome') waitApp(a);
   if (!await act(a, 'open')) { waitApp(null); toast(T.apps.error(a.name), 8000); }
 }
-$('b-apps').onclick = async () => {
-  if (!menu.hidden) { closeMenu(); keys.focus(); return; }
+let appsTimer;
+async function renderApps() {
+  clearTimeout(appsTimer);
   const list = await getApps();
-  menu.replaceChildren(...list.map((a) => {
-    const row = document.createElement('div'), b = document.createElement('button'), n = document.createElement('span'), s = document.createElement('small');
-    const icon = document.createElement('img');
+  if (!panelOpen()) return;
+  appsTimer = setTimeout(renderApps, 2000); // 열어 둔 동안 상태가 바뀔 수 있다
+  const now = JSON.stringify(list);
+  if (!list.length || now === $('apps').dataset.now) return;
+  $('apps').dataset.now = now;
+  $('apps').replaceChildren(...list.map((a) => {
+    const row = el('div'), b = button('', () => openApp(a)), icon = el('img');
     icon.src = `icons/${a.id}.png`;
     icon.alt = ''; // 이름이 바로 옆에 있다
-    n.textContent = a.name;
-    s.textContent = a.id === 'chrome' && a.state === 'stopped' ? T.apps.closed : a.active ? T.apps.active : a.id === 'chrome' ? '' : T.apps[a.state];
     b.className = 'open';
     b.ariaCurrent = String(a.active);
-    b.append(icon, n, s);
-    b.onclick = () => openApp(a);
+    b.append(icon, el('span', a.name), el('small', a.id === 'chrome' && a.state === 'stopped' ? T.apps.closed : a.active ? T.apps.active : a.id === 'chrome' ? '' : T.apps[a.state]));
     row.append(b);
     if (a.id !== 'chrome' && a.state === 'running') {
-      const x = document.createElement('button');
-      x.textContent = T.apps.stop;
-      x.onclick = () => { closeMenu(); if (confirm(T.apps.confirm(a.name))) act(a, 'stop'); keys.focus(); };
+      const x = button(T.apps.stop, () => { togglePanel(false); if (confirm(T.apps.confirm(a.name))) act(a, 'stop'); keys.focus(); });
+      x.className = 'stop';
       row.append(x);
     }
     return row;
   }));
-  if (!list.length) return toast(T.net, 5000);
-  menu.hidden = false;
-  $('b-apps').ariaExpanded = 'true';
-  menu.querySelector('button').focus();
-};
-$('bar').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { closeMenu(); $('b-apps').focus(); } });
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#apps, #b-apps')) closeMenu(); }, true);
+}
 
 /* ---------- 파일 주고받기 ---------- */
 const cards = new Map();
@@ -720,7 +754,10 @@ async function upload(m, p, files) {
 }
 
 /* ---------- 도구 막대와 연결 정보 ---------- */
+$('b-full').hidden = !document.fullscreenEnabled; // iPhone은 지원하지 않는다
+document.addEventListener('fullscreenchange', () => { $('b-full').ariaPressed = String(!!document.fullscreenElement); });
 $('b-full').onclick = async () => {
+  togglePanel(false);
   if (document.fullscreenElement) { await document.exitFullscreen(); }
   else {
     await document.documentElement.requestFullscreen().catch(() => {});
@@ -731,9 +768,11 @@ $('b-full').onclick = async () => {
 };
 // 한 번 켜 두면 다음에 접속해도 보인다.
 $('stats').hidden = localStorage.getItem('debug') !== '1';
+$('b-stats').ariaPressed = String(!$('stats').hidden);
 $('b-stats').onclick = () => {
   const off = $('stats').hidden = !$('stats').hidden;
   localStorage.setItem('debug', off ? '0' : '1');
+  $('b-stats').ariaPressed = String(!off);
   keys.focus();
 };
 function renderStats(s, sv) {

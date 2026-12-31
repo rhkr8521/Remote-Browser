@@ -289,7 +289,7 @@ func (d *Desktop) waitReopen(err error, ran time.Duration) bool {
 	}
 	d.closed = true
 	d.mu.Unlock()
-	log.Print(tr("Chrome을 닫았습니다. Apps에서 다시 열 수 있습니다.", "Chrome was closed. It can be opened again from Apps."))
+	log.Print(tr("Chrome을 닫았습니다. 메뉴에서 다시 열 수 있습니다.", "Chrome was closed. It can be opened again from the menu."))
 	<-d.reopen
 	return true
 }
