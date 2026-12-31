@@ -22,15 +22,12 @@
     <section id="step-code" hidden>
       <button id="b-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.500 6l-6 6 6 6"/></svg><span id="code-user"></span></button>
       <h1><label for="code" data-t="codeTitle"></label></h1>
-      <div id="otp"><input id="code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="code-hint"><i></i><i></i><i></i><u></u><i></i><i></i><i></i></div>
-      <p id="code-hint" data-t="codeHint"></p>
+      <div id="otp"><input id="code" inputmode="numeric" autocomplete="one-time-code"><i></i><i></i><i></i><u></u><i></i><i></i><i></i></div>
     </section>
     <section id="step-blocked" hidden>
       <img src="icon.svg" alt="" width="44" height="44">
       <h1 id="blocked-title" tabindex="-1"></h1>
       <p class="sub" id="blocked-sub"></p>
-      <p data-t="unblock"></p>
-      <div id="unblock"><code id="unblock-cmd"></code><button id="b-copy" type="button" data-t="copy"></button></div>
       <button id="b-again" class="go ghost" type="button" data-t="again"></button>
     </section>
     <p id="login-error" role="alert"></p>

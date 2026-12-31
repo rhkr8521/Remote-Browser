@@ -3,8 +3,8 @@ const $ = (id) => document.getElementById(id);
 const ko = navigator.language.startsWith('ko');
 document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
-  user: '아이디', password: '비밀번호', login: '로그인', showPw: '비밀번호 보기', back: '뒤로', codeTitle: '인증 번호 6자리', codeHint: '6자리를 다 넣으면 바로 로그인됩니다.',
-  blockedTitle: '이 주소는 차단됐습니다', blockedSub: (ip) => `로그인을 5번 틀려 ${ip}에서는 로그인할 수 없습니다.`, lockedTitle: '이 계정은 잠겼습니다', lockedSub: '인증 번호를 여러 번 틀려 로그인할 수 없습니다.', unblock: '서버에서 이 명령을 실행하면 풀립니다.', copy: '복사', copied: '복사됨', again: '다시 시도',
+  user: '아이디', password: '비밀번호', login: '로그인', showPw: '비밀번호 보기', back: '뒤로', codeTitle: '인증 번호 6자리',
+  blockedTitle: '이 주소는 차단됐습니다', blockedSub: (ip) => `로그인을 5번 틀려 ${ip}에서는 로그인할 수 없습니다.`, lockedTitle: '이 계정은 잠겼습니다', lockedSub: '인증 번호를 여러 번 틀려 로그인할 수 없습니다.', again: '다시 시도',
   unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
   apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
     wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, hidden: (n) => `숨은 창이 있습니다. 메뉴에서 ${n}을 누르면 모두 나옵니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
@@ -29,8 +29,8 @@ const T = ko ? {
   tunnel: '영상 연결이 되지 않습니다. Cloudflare 터널로 접속했다면 영상 중계를 설정해야 합니다. 서버에서 실행하세요: sudo remote-browser cloudflare',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
-  user: 'Username', password: 'Password', login: 'Log in', showPw: 'Show password', back: 'Back', codeTitle: '6-digit code', codeHint: 'You are logged in as soon as all 6 digits are in.',
-  blockedTitle: 'This address is blocked', blockedSub: (ip) => `You cannot log in from ${ip} after 5 wrong tries.`, lockedTitle: 'This account is locked', lockedSub: 'You cannot log in after too many wrong codes.', unblock: 'Run this command on the server to unblock it.', copy: 'Copy', copied: 'Copied', again: 'Try again',
+  user: 'Username', password: 'Password', login: 'Log in', showPw: 'Show password', back: 'Back', codeTitle: '6-digit code',
+  blockedTitle: 'This address is blocked', blockedSub: (ip) => `You cannot log in from ${ip} after 5 wrong tries.`, lockedTitle: 'This account is locked', lockedSub: 'You cannot log in after too many wrong codes.', again: 'Try again',
   unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
   apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'Viewing', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
     wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, hidden: (n) => `Some windows are hidden. Choose ${n} in the menu to show them all.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
@@ -80,7 +80,7 @@ async function boot() {
   (st.user ? $('user') : $('password')).focus();
 }
 
-// 비밀번호 → (2단계 인증을 켠 계정은) 인증 번호 → 화면. 여러 번 틀리면 푸는 방법을 보여 준다.
+// 비밀번호 → (2단계 인증을 켠 계정은) 인증 번호 → 화면. 여러 번 틀리면 차단됐다고 알린다.
 const code = $('code'), cells = [...document.querySelectorAll('#otp i')];
 let step = 'password', checking = false;
 function showStep(name) {
@@ -140,7 +140,6 @@ $('login-form').addEventListener('submit', async (e) => {
           const ip = b.error === 'blocked';
           $('blocked-title').textContent = ip ? T.blockedTitle : T.lockedTitle;
           $('blocked-sub').textContent = ip ? T.blockedSub(b.ip) : T.lockedSub;
-          $('unblock-cmd').textContent = 'sudo remote-browser unblock ' + (ip ? b.ip : b.key);
           showStep('blocked');
           break;
         }
@@ -164,14 +163,6 @@ function setEye(on) {
 $('b-eye').onclick = () => { setEye($('password').type === 'password'); $('password').focus(); };
 $('b-back').onclick = () => { if (!checking) showStep('password'); };
 $('b-again').onclick = () => showStep('password');
-$('b-copy').onclick = async () => {
-  const cmd = $('unblock-cmd');
-  let ok = true;
-  try { await navigator.clipboard.writeText(cmd.textContent); } catch { getSelection().selectAllChildren(cmd); ok = document.execCommand('copy'); } // http에서는 앞의 방법을 쓸 수 없다
-  if (!ok) return;
-  $('b-copy').textContent = T.copied;
-  setTimeout(() => { $('b-copy').textContent = T.copy; }, 1600);
-};
 
 $('b-logout').onclick = async () => {
   active = false;

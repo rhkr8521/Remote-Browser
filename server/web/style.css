@@ -12,7 +12,7 @@ button { font: inherit; cursor: pointer; }
 #login h1 { font-size: 25px; line-height: 1.3; letter-spacing: -.02em; margin: 14px 0 20px; }
 #login h1:focus { outline: none; }
 #login p { margin: 0; font-size: 15px; }
-#login .sub { color: var(--dim); margin: -16px 0 22px; overflow-wrap: anywhere; }
+#login .sub { color: var(--dim); margin: -16px 0 0; overflow-wrap: anywhere; }
 #login label:not(h1 label) { display: block; font-size: 14px; color: var(--dim); }
 #login input { width: 100%; height: 48px; font: inherit; font-size: 17px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--ink); }
 #login input:not(#code):focus { outline: 2px solid var(--link); outline-offset: -1px; }
@@ -39,12 +39,7 @@ button { font: inherit; cursor: pointer; }
 #otp input:focus ~ i.on { border: 2px solid var(--link); box-shadow: 0 0 0 4px color-mix(in srgb, var(--link) 18%, transparent); }
 #otp input:focus ~ i.on::after { content: ""; width: 2px; height: 28px; background: var(--link); animation: blink 1.1s steps(1) infinite; }
 #otp.busy i { opacity: .6; }
-#otp.bad + #code-hint { display: none; }
 @keyframes blink { 50% { opacity: 0; } }
-#code-hint { color: var(--dim); font-size: 14px; margin-top: 14px !important; }
-#unblock { position: relative; margin-top: 8px; background: #10231d; color: #e6f3ed; border-radius: 10px; padding: 13px 14px 54px; }
-#unblock code { font: 13.5px/1.6 ui-monospace, "DejaVu Sans Mono", monospace; word-break: normal; overflow-wrap: anywhere; user-select: all; }
-#b-copy { position: absolute; right: 7px; bottom: 7px; min-width: 64px; height: 40px; border: 0; border-radius: 7px; background: #29463c; color: #fff; font-size: 14px; font-weight: 600; }
 #login-error { color: var(--bad); margin-top: 14px !important; }
 #login-error:empty { display: none; }
 #insecure { color: var(--dim); font-size: 14px !important; text-align: center; }
