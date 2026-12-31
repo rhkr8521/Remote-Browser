@@ -18,9 +18,15 @@ type Screen struct {
 	input       *Input
 	ime         *IME
 	imeSocket   string
+	wine        bool        // Wine으로 실행하는 앱. 창이 화면을 채우지 않고, 입력창에 있는지 알 수 없다
 	full        atomic.Bool // 맨 앞 창이 전체 화면인지
 	visible     atomic.Bool // 보이는 창이 있는지
 	cursor      atomic.Pointer[cursorMsg]
+}
+
+// imeState는 조합 중인 글자를 원격 화면에 바로 보여 줄 수 있는지 알린다.
+func (sc *Screen) imeState() map[string]any {
+	return map[string]any{"t": "ime", "on": sc.ime.ready(), "live": sc.wine}
 }
 
 func (sc *Screen) env() []string {

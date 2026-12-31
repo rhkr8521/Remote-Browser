@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,12 +330,38 @@ func TestCPUTimes(t *testing.T) {
 	}
 }
 
+func TestAppsByArch(t *testing.T) {
+	ids := func(arch string) (out []string) {
+		for _, a := range appsFor(arch) {
+			out = append(out, a.id)
+		}
+		return
+	}
+	if got := ids("amd64"); !slices.Equal(got, []string{"claude", "kakao"}) {
+		t.Errorf("x64 앱: %v", got)
+	}
+	if got := ids("arm64"); !slices.Equal(got, []string{"claude"}) { // Wine으로 실행할 수 없다
+		t.Errorf("arm64 앱: %v", got)
+	}
+	if _, _, ok := checkLink("claude://login", ""); ok {
+		t.Error("다른 앱의 주소를 열 수 있음")
+	}
+}
+
+func TestInside(t *testing.T) {
+	for _, c := range [][4]int{{765, 390, 1280, 765}, {1000, 390, 1280, 890}, {-20, 390, 1280, 0}, {221, 640, 712, 72}, {50, 640, 500, 0}} {
+		if got := inside(c[0], c[1], c[2]); got != c[3] {
+			t.Errorf("inside(%d, %d, %d) = %d, 기대 %d", c[0], c[1], c[2], got, c[3])
+		}
+	}
+}
+
 func TestCheckLink(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://claude.ai/oauth?x=1&y=2\n": "chrome", "http://localhost:4123/callback": "chrome", "claude://login/google-auth?code=1": "app",
 		"file:///etc/passwd": "", "--no-sandbox": "", "javascript:alert(1)": "", "chrome://settings": "", "https://": "", "claude:": "", "": "",
 	} {
-		_, app, ok := checkLink(in)
+		_, app, ok := checkLink(in, "claude")
 		if got := map[bool]string{true: map[bool]string{true: "app", false: "chrome"}[app]}[ok]; got != want {
 			t.Errorf("checkLink(%q) = %q", in, got)
 		}
@@ -416,6 +443,15 @@ func TestIME(t *testing.T) {
 	}()
 	if !m.send('p', "하\nc한") || <-got != "p하c한\n" { // 줄바꿈으로 다른 명령을 끼워 넣을 수 없어야 한다
 		t.Error("조합 글자가 잘못 전달됨")
+	}
+	go func() {
+		b := make([]byte, 100)
+		n, _ := c.Read(b)
+		got <- string(b[:n])
+		c.Write([]byte("k"))
+	}()
+	if !m.clip("한 줄\r\n\t둘째\x00") || <-got != "v한 줄\x01\t둘째\n" {
+		t.Error("붙여 넣을 글자가 잘못 전달됨")
 	}
 	c.Close()
 	if on := <-changes; on || m.ready() {

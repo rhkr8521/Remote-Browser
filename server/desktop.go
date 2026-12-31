@@ -72,7 +72,7 @@ func (d *Desktop) keepFunc(sc *Screen, name string, command func() []string) {
 				continue
 			}
 			log.Printf(tr("%s 종료됨 (%v), 다시 시작합니다", "%s exited (%v), restarting"), name, err)
-			if name == screenProc || name == appScreenProc {
+			if name == screenProc || strings.HasPrefix(name, appScreenProc) {
 				log.Fatal(tr("가상 화면이 종료되어 컨테이너를 다시 시작합니다", "The virtual display exited, restarting the container"))
 			}
 			if time.Since(start) < 5*time.Second {
@@ -127,8 +127,8 @@ func works(sc *Screen, server []string) bool {
 	return ok
 }
 
-// writeXauth는 가상 화면에 붙을 때 필요한 키를 만든다. 서버는 두 화면의 키를 모두 갖고,
-// 앱은 앱 화면의 키만 받으므로 Chrome 화면을 보거나 키를 입력할 수 없다.
+// writeXauth는 가상 화면에 붙을 때 필요한 키를 만든다. 서버는 모든 화면의 키를 갖고,
+// 앱은 자기 화면의 키만 받으므로 Chrome 화면을 보거나 키를 입력할 수 없다.
 func writeXauth(apps bool) error {
 	host, err := os.Hostname()
 	if err != nil {
@@ -143,15 +143,19 @@ func writeXauth(apps bool) error {
 		}
 		return b
 	}
-	mine, app := entry(strings.TrimPrefix(os.Getenv("DISPLAY"), ":")), entry(strings.TrimPrefix(appDisplay, ":"))
+	all := entry(strings.TrimPrefix(os.Getenv("DISPLAY"), ":"))
 	path := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "Xauthority")
 	os.Setenv("XAUTHORITY", path)
 	if apps {
-		if err := os.WriteFile(appXauth, app, 0o640); err != nil {
-			return err
+		for _, a := range appDefs {
+			key := entry(strings.TrimPrefix(a.display, ":"))
+			if err := os.WriteFile(a.xauth(), key, 0o640); err != nil {
+				return err
+			}
+			all = append(all, key...)
 		}
 	}
-	return os.WriteFile(path, append(mine, app...), 0o600)
+	return os.WriteFile(path, all, 0o600)
 }
 
 func startDesktop(cfg *Config, fps int) (*Desktop, error) {
@@ -189,18 +193,23 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 }
 
 // startAppScreen은 앱을 처음 열 때 앱 전용 화면을 만든다. 쓰지 않으면 메모리를 쓰지 않는다.
-func (d *Desktop) startAppScreen() (*Screen, error) {
-	sc := &Screen{id: "claude", display: appDisplay, output: "screen", imeSocket: appIME}
-	if d.pid(appScreenProc) == 0 {
+func (d *Desktop) startAppScreen(a *appDef, w, h int) (*Screen, error) {
+	sc := &Screen{id: a.id, display: a.display, output: "screen", imeSocket: a.shared("im.sock"), wine: a.wine}
+	server, wm := appScreenProc+" "+a.name, appWM+" "+a.name
+	if d.pid(server) == 0 {
 		sc.clean()
-		d.keep(sc, appScreenProc, xvfb(appDisplay, os.Getenv("XAUTHORITY"))...)
+		d.keep(sc, server, xvfb(a.display, os.Getenv("XAUTHORITY"))...)
 	}
 	if !sc.ready(100) {
 		return nil, errors.New(tr("가상 화면이 시작되지 않았습니다", "the virtual display did not start"))
 	}
-	sc.setup(1920, 1080, 60)
-	if d.pid(appWM) == 0 {
-		d.keep(sc, appWM, "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
+	sc.setup(w, h, 60)
+	sc.cmd("xsetroot", "-solid", "#23282a").Run() // 창이 화면보다 작은 앱의 바탕
+	if d.pid(wm) == 0 {
+		d.keep(sc, wm, "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
+		if a.wine {
+			return sc, sc.keepInside()
+		}
 	}
 	return sc, nil
 }

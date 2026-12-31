@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,6 +62,7 @@ type Input struct {
 	per   int
 	btns  map[byte]bool
 	sc    *Screen
+	typed time.Time // 마지막으로 키를 누른 때
 }
 
 func newInput(sc *Screen) (*Input, error) {
@@ -159,6 +161,7 @@ func (in *Input) release(code byte) { in.fake(xproto.KeyRelease, code, 0, 0) }
 func (in *Input) key(code byte, down bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	in.typed = time.Now()
 	if down {
 		if in.held[code] > 0 { // 키 반복
 			in.release(code)
@@ -173,6 +176,18 @@ func (in *Input) key(code byte, down bool) {
 
 // text는 현재 배열과 상관없이 어떤 글자든 입력한다.
 func (in *Input) text(s string) {
+	if in.sc.wine && in.sc.ime.ready() { // Wine은 키 배치를 바꿔 가며 넣는 글자를 놓친다
+		for i, line := range strings.Split(s, "\n") {
+			if i > 0 {
+				in.key(keycodes["Enter"], true)
+				in.key(keycodes["Enter"], false)
+			}
+			if line != "" {
+				in.commit(line)
+			}
+		}
+		return
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	shiftHeld := in.held[keyShift] > 0
@@ -260,10 +275,13 @@ func (in *Input) flush() {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.x.Sync()
+	if in.sc.wine { // 키는 화면을 거쳐, 글자는 도우미를 거쳐 들어가므로 순서가 바뀌지 않게 잠깐 기다린다
+		time.Sleep(time.Until(in.typed.Add(30 * time.Millisecond)))
+	}
 }
 
 func (in *Input) paste(s string) {
-	if s != "" {
+	if s != "" && !(in.sc.wine && in.sc.ime.clip(s)) {
 		cmd := in.sc.cmd("xclip", "-selection", "clipboard", "-in")
 		cmd.Stdin = bytes.NewReader([]byte(s))
 		if err := cmd.Run(); err != nil {
@@ -430,6 +448,63 @@ func (sc *Screen) restoreWindows() int {
 	}
 	return len(all)
 }
+
+// keepInside는 새로 뜬 창이나, 화면이 작아져 밖으로 나간 창을 화면 안으로 옮긴다. 사용자가 직접
+// 옮긴 창은 건드리지 않는다. 창이 화면을 채우지 않는 앱에서만 쓴다.
+func (sc *Screen) keepInside() error {
+	x, err := xgb.NewConnDisplay(sc.display)
+	if err != nil {
+		return err
+	}
+	root := xproto.Setup(x).DefaultScreen(x).Root
+	name := "_NET_CLIENT_LIST"
+	list, err := xproto.InternAtom(x, false, uint16(len(name)), name).Reply()
+	if err != nil {
+		x.Close()
+		return err
+	}
+	go func() {
+		defer x.Close()
+		known, w, h := map[xproto.Window]bool{}, 0, 0
+		for range time.Tick(250 * time.Millisecond) {
+			full, err := xproto.GetGeometry(x, xproto.Drawable(root)).Reply()
+			if err != nil {
+				return // 가상 화면이 끝났다
+			}
+			resized := int(full.Width) != w || int(full.Height) != h
+			w, h = int(full.Width), int(full.Height)
+			r, err := xproto.GetProperty(x, false, root, list.Atom, xproto.GetPropertyTypeAny, 0, 256).Reply()
+			if err != nil {
+				return
+			}
+			now := map[xproto.Window]bool{}
+			for v := r.Value; len(v) >= 4; v = v[4:] {
+				win := xproto.Window(xgb.Get32(v))
+				now[win] = true
+				if known[win] && !resized {
+					continue
+				}
+				g, err := xproto.GetGeometry(x, xproto.Drawable(win)).Reply()
+				if err != nil {
+					continue
+				}
+				at, err := xproto.TranslateCoordinates(x, win, root, 0, 0).Reply()
+				if err != nil {
+					continue
+				}
+				left, top := inside(int(at.DstX), int(g.Width), w), inside(int(at.DstY), int(g.Height), h)
+				if left != int(at.DstX) || top != int(at.DstY) {
+					xproto.ConfigureWindow(x, win, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(left), uint32(top)})
+				}
+			}
+			known = now
+		}
+	}()
+	return nil
+}
+
+// inside는 창의 한쪽 위치를 화면 안으로 맞춘다. 창이 더 크면 제목 표시줄이 있는 앞쪽을 보인다.
+func inside(at, size, screen int) int { return max(0, min(at, screen-size)) }
 
 type cursorMsg struct {
 	T   string `json:"t"`

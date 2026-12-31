@@ -341,7 +341,11 @@ func (s *Server) monitor() {
 			continue
 		}
 		if seen%10 == 0 {
-			if p := drawProcess(map[bool]string{true: "chrome/chrome", false: "claude-desktop"}[s.screen.Load() == s.desktop.screen]); p != proc {
+			p := "" // 앱은 다른 사용자로 돌아 들여다볼 수 없다
+			if s.screen.Load() == s.desktop.screen {
+				p = drawProcess("chrome/chrome")
+			}
+			if p != proc {
 				proc, ticks = p, map[string]int{}
 			}
 			gpu = usesGPU(proc)

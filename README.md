@@ -38,7 +38,7 @@ sudo remote-browser setup
 | `sudo remote-browser user add <아이디>` | 계정 추가 (지우려면 `remove`) |
 | `sudo remote-browser gpu on` | Chrome 화면도 GPU로 그리기 (끄려면 `off`) |
 | `sudo remote-browser workspace <폴더>` | Claude가 다룰 서버 폴더 연결 (끊으려면 `off`) |
-| `sudo remote-browser lan off` | 원격 Chrome과 Claude의 내부망 접근 차단 (허용은 `on`) |
+| `sudo remote-browser lan off` | 원격 Chrome과 앱의 내부망 접근 차단 (허용은 `on`) |
 | `sudo remote-browser cloudflare` | Cloudflare 터널로 접속할 때 영상 중계 설정 (끄려면 `off`) |
 | `sudo remote-browser config` | 설정 편집 |
 | `sudo remote-browser logs` | 로그를 실시간으로 보기 |
@@ -58,7 +58,7 @@ sudo remote-browser user add kim
 
 - 계정을 추가하면 로그인 화면에 아이디 칸이 생깁니다. 처음에 만든 기본 계정의 아이디는 `admin`이고, 설정의 `LOGIN_USER`로 바꿀 수 있습니다.
 - 추가한 계정의 Chrome은 처음 접속할 때 켜지고, 그 뒤로 계속 실행됩니다. 동시에 쓰는 계정이 늘어난 만큼 메모리와 CPU를 더 씁니다.
-- Claude는 기본 계정에서만 쓸 수 있습니다.
+- Claude와 카카오톡은 기본 계정에서만 쓸 수 있습니다.
 - `sudo remote-browser user remove kim`은 그 계정의 브라우저 데이터까지 지웁니다.
 - Compose에서는 `printf '%s' '비밀번호' | docker compose exec -T -u app browser remote-browser user add kim`으로 추가합니다.
 
@@ -129,7 +129,7 @@ Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 
 - 폴더를 올리면 원격 Chrome이 한 번 더 확인합니다. **업로드**를 누르세요.
 - 웹페이지 저장(`Ctrl+S`)은 그림까지 담은 `.mhtml` 파일 하나로 받습니다.
 - http로 접속하면 내 브라우저가 "안전하지 않은 다운로드"라고 막을 수 있습니다. 그때는 https로 접속하세요.
-- Claude 앱의 파일은 옮기지 않습니다. 아래의 작업 폴더를 쓰세요.
+- Chrome에서만 됩니다. Claude의 파일은 아래의 작업 폴더를 쓰고, 카카오톡과는 아직 파일을 주고받을 수 없습니다.
 - 파일이 오가지 않게 하려면 설정에서 `FILES=off`(Compose는 `FILES=false`)로 바꾸세요. `AUTH=false`면 자동으로 꺼집니다.
 
 ## Apps: Claude 데스크톱
@@ -143,11 +143,22 @@ Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 
 - 컨테이너에는 git, python3, ripgrep 등 기본 도구만 있습니다. 서버에 설치된 프로그램은 쓸 수 없고, 가상머신이 필요한 Cowork도 쓸 수 없습니다. 앱의 소리와 마이크도 지원하지 않습니다.
 - 앱을 켜면 메모리를 1GB 이상 더 씁니다. 메모리가 4GB보다 적은 기기에서는 권하지 않습니다.
 
+## Apps: 카카오톡 (x64만)
+
+메뉴에서 **카카오톡**을 누르면 Windows용 카카오톡이 열립니다. 리눅스용이 없어 [Wine](https://www.winehq.org/)으로 실행하며, **카카오가 공식으로 지원하는 방법이 아닙니다.** 카카오톡이 업데이트되면 갑자기 안 될 수 있습니다.
+
+- 처음 한 번 Wine(약 220MB)은 Debian 공식 저장소에서, 카카오톡(약 90MB)은 카카오 공식 서버에서 받습니다. 설치하면 약 800MB를 씁니다. 카카오의 전자 서명이 없는 파일은 설치하지 않습니다. 이후에는 앱을 켤 때마다 최신 버전인지 확인합니다.
+- **PC용 카카오톡은 한 대에서만 로그인할 수 있어, 다른 PC의 카카오톡이 로그아웃될 수 있습니다.**
+- **기본 계정으로 접속한 사람은 모두 대화를 볼 수 있습니다.** 여러 명이 비밀번호를 함께 쓴다면 계정을 나누세요.
+- 창을 닫으면 Chrome으로 돌아오고 카카오톡은 계속 켜져 있습니다. 새 메시지 알림은 Chrome 화면에 나오지 않습니다. 메뉴에서 다시 누르면 창이 열리고, **종료**를 누르거나 remote-browser를 다시 시작하면 꺼집니다.
+- 사진이나 파일을 내 PC와 주고받는 기능, 소리, 통화는 지원하지 않습니다. 글자는 복사해서 붙여 넣을 수 있고, 대화의 링크는 원격 Chrome에서 열립니다.
+- 켜 두면 메모리를 약 500MB 더 씁니다. arm64(라즈베리파이 등)에서는 메뉴에 나오지 않습니다.
+
 ## 설정
 
 apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바꿉니다. 모든 항목은 [.env.example](.env.example)에 설명과 함께 있습니다. 그 밖에 `docker run -e`로 줄 수 있는 값: `PASSWORD_FILE`(비밀번호 파일), `AUDIO_BITRATE`(kbps, 기본 160), `CHROME_FLAGS`(Chrome 추가 옵션), `DEBUG=1`(내부 로그 표시).
 
-방문 기록, 로그인 상태, Claude와 기본 작업 폴더는 `/data` 볼륨에 남습니다. 모든 계정의 브라우저 데이터를 지우려면 `sudo remote-browser reset`을 실행합니다. 계정과 2단계 인증, 차단 목록은 남습니다. Compose의 `docker compose down -v`는 계정까지 모두 지웁니다.
+방문 기록, 로그인 상태, 앱(Claude, 카카오톡)과 기본 작업 폴더는 `/data` 볼륨에 남습니다. 모든 계정의 브라우저 데이터를 지우려면 `sudo remote-browser reset`을 실행합니다. 계정과 2단계 인증, 차단 목록은 남습니다. Compose의 `docker compose down -v`는 계정까지 모두 지웁니다.
 
 ## 보안
 
@@ -157,8 +168,8 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 - 같은 공유기를 쓰는 사람들은 밖에서 보면 주소가 같아 함께 차단됩니다. Caddy, Nginx, Cloudflare 터널 뒤에서 쓴다면 `TRUST_PROXY=true`로 바꿔야 접속한 사람의 주소를 구분합니다. 서버에 IPv6 주소로 접속하면 Docker가 주소를 바꿔 모두 한 주소로 보일 수 있습니다.
 - 모든 로그는 서버의 `/var/log/remote-browser/`에 날짜와 함께 남습니다. 달마다 나누어 12개월분을 보관합니다. 비밀번호와 방문한 사이트는 기록하지 않습니다. Compose로 설치했다면 `docker compose logs`로 봅니다.
 - 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. `sudo remote-browser lan off`로 막을 수 있습니다. 그러면 공유기, NAS, 다른 PC, 이 서버와 다른 컨테이너에 접속할 수 없고 인터넷만 됩니다. DNS 서버에는 이름을 묻는 것만 허용합니다. 공유기 관리 화면이 공인 IP로도 열린다면 공유기에서 따로 막아야 합니다. 이 기능은 apt로 설치했을 때만 쓸 수 있습니다.
-- **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. 하지만 연결한 폴더에는 접근할 수 있고, 내부망도 `lan off`로 막지 않으면 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요(Apps에 Chrome만 남습니다). `AUTH=false`면 자동으로 꺼집니다.
-- 로그인과 비밀번호를 맡는 프로그램, 계정마다 켜지는 화면과 Chrome, Claude는 컨테이너 안에서 서로 다른 사용자로 실행되어 서로의 파일을 읽을 수 없습니다. 추가한 계정의 비밀번호는 되돌릴 수 없는 값으로만 저장합니다. 모두 한 컨테이너 안에 있으므로, 믿을 수 없는 사람에게는 계정 대신 서버를 따로 두세요.
+- **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome이나 다른 앱과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. Claude가 카카오톡 대화를 읽을 수도 없습니다. 하지만 연결한 폴더에는 접근할 수 있고, 내부망도 `lan off`로 막지 않으면 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요(Apps에 Chrome만 남습니다). `AUTH=false`면 자동으로 꺼집니다.
+- 로그인과 비밀번호를 맡는 프로그램, 계정마다 켜지는 화면과 Chrome, Claude, 카카오톡은 컨테이너 안에서 서로 다른 사용자로 실행되어 서로의 파일을 읽을 수 없습니다. 추가한 계정의 비밀번호는 되돌릴 수 없는 값으로만 저장합니다. 모두 한 컨테이너 안에 있으므로, 믿을 수 없는 사람에게는 계정 대신 서버를 따로 두세요.
 - `seccomp=unconfined`는 Chrome이 자체 샌드박스를 만들기 위해 필요합니다. 대신 접속을 받는 프로그램과 Chrome은 권한이 전혀 없는 일반 사용자로 실행됩니다. root로 남는 것은 이들을 켜고 끄는 작은 프로그램뿐이고 외부 접속을 받지 않습니다. 이 옵션이 없으면 Chrome 샌드박스가 꺼지므로 빼지 마세요.
 - Chrome은 이미지에 들어 있지 않습니다. 시작할 때마다 Google 공식 저장소에서 서명을 확인하고 최신 버전을 받습니다. 오래 켜 두었다면 가끔 다시 시작해 주세요.
 
@@ -186,10 +197,12 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 | `server/auth.go`, `server/block.go` | 로그인과 세션, 차단 |
 | `server/listen.go` | HTTP, HTTPS, WebRTC를 포트 하나로 처리 |
 | `server/monitor.go` | 서버 상태 측정, 부하에 따른 화질 조절 |
-| `server/apps.go` | Claude 앱 실행과 화면 전환 |
+| `server/apps.go` | 앱(Claude, 카카오톡) 실행과 화면 전환 |
 | `server/screen.go` | 가상 화면 하나의 크기와 상태 |
 | `ime/im-rb.c`, `server/ime.go` | 조합 중인 한글을 원격 입력창에 보여 주는 입력기 |
 | `server/desktop.go` | 가상 화면, 소리, Chrome 실행과 복구 |
+| `ime/rb-type.c` | Wine으로 실행하는 앱에 글자를 넣는 Windows용 도우미 |
 | `docker/chrome-update.sh`, `docker/claude-update.sh` | Chrome과 Claude 내려받기와 업데이트 |
+| `docker/kakaotalk.sh`, `docker/wine-slim.py` | Wine과 카카오톡 내려받기, 업데이트, 실행 |
 | `packaging/` | apt 패키지와 저장소 만들기 |
 | `server/web/` | 브라우저에서 보이는 화면 |

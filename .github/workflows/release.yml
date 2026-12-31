@@ -54,6 +54,19 @@ jobs:
           for u in 64001 dev; do # 64001은 기본 계정의 Chrome
             docker exec -u $u rb-test sh -c 'cat /proc/[0-9]*/maps 2>/dev/null | grep -q im-rb.so' || fail "$u 프로그램에 한글 입력기가 없음"
           done
+          # 카카오톡은 x64에서만 메뉴에 나온다. 로그인 창이 뜨고, 글자 도우미가 붙는지 확인한다.
+          if [ "${{ matrix.arch }}" = amd64 ]; then
+            curl -fs -b jar -H 'Content-Type: application/json' -d '{}' localhost:8080/api/apps/kakao/open || fail "카카오톡을 열지 못함"
+            for i in $(seq 300); do curl -fs -b jar localhost:8080/api/apps > apps.json; grep -Eq '"kakao"[^}]*("active":true|"failed")' apps.json && break; sleep 1; done
+            cat apps.json
+            grep -Eq '"kakao"[^}]*"running","active":true' apps.json || fail "카카오톡이 뜨지 않음"
+            sleep 5
+            docker exec rb-test pgrep -u kakao -f rb-type.exe || fail "카카오톡 글자 도우미가 없음"
+            if docker exec -u dev rb-test ls /data/kakao; then fail "Claude가 카카오톡 데이터를 읽을 수 있음"; fi
+            if docker exec -u kakao rb-test ls /data/dev; then fail "카카오톡이 Claude 데이터를 읽을 수 있음"; fi
+          else
+            if grep -q kakao apps.json; then fail "arm64에서 카카오톡이 보임"; fi
+          fi
           # 다운로드 폴더와, 파일 선택을 가로채는 버스가 준비됐는지 확인한다.
           docker exec rb-test grep -q '/run/rb/${user_name}/down' /etc/opt/chrome/policies/managed/files.json || fail "다운로드 폴더가 설정되지 않음"
           docker exec -u 64001 rb-test dbus-send --bus=unix:path=/run/rb/u64001/files.bus --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Properties.Get string:org.freedesktop.portal.FileChooser string:version || fail "파일 선택을 가로채지 못함"

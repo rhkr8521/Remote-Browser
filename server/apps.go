@@ -13,24 +13,55 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
-// 앱(Claude)은 서버나 Chrome과 다른 사용자(dev)로, 다른 가상 화면에서 실행한다. 그래서 앱이
-// Chrome의 로그인 정보를 읽거나 Chrome 화면을 엿볼 수 없다. 두 쪽은 아래 파일로만 이어진다.
-const (
-	appsSocket = "/run/rb-apps/apps.sock" // dev가 열고 서버가 접속한다
-	openSocket = "/run/rb-open/open.sock" // 서버가 열고 dev가 접속한다
-	appDisplay = ":1"
-	appXauth   = "/run/rb-open/Xauthority" // 앱 화면에만 붙을 수 있는 키
-)
+// appDef는 메뉴에서 여는 앱이다. 앱마다 서버나 Chrome과 다른 사용자로, 다른 가상 화면에서 실행한다.
+// 그래서 앱이 Chrome이나 다른 앱의 로그인 정보를 읽거나 화면을 엿볼 수 없다. 서버와는 아래 파일로만 이어진다.
+type appDef struct {
+	id, name, display  string
+	update, run, again []string // 내려받기, 실행, 이미 떠 있는 앱의 창을 다시 보이기
+	scheme             string   // 웹페이지에서 이 앱으로 돌아올 때 쓰는 주소
+	wine               bool     // Wine으로 실행하는 Windows용 앱
+}
 
-/* ---------- dev 사용자로 도는 쪽 ---------- */
+func (a *appDef) hostSocket() string { return "/run/rb-apps/" + a.id + "/apps.sock" } // 앱 사용자가 열고 서버가 접속한다
+func (a *appDef) openSocket() string { return a.shared("open.sock") }                 // 서버가 열고 앱이 접속한다
+func (a *appDef) xauth() string      { return a.shared("Xauthority") }                // 이 앱의 화면에만 붙을 수 있는 키
+func (a *appDef) shared(file string) string {
+	return "/run/rb-open/" + a.id + "/" + file
+}
+
+var appDefs = appsFor(runtime.GOARCH)
+
+func appsFor(arch string) []*appDef {
+	list := []*appDef{{id: "claude", name: "Claude", display: ":1", scheme: "claude",
+		update: []string{"claude-update"}, run: []string{"run-claude"}, again: []string{"claude-desktop"}}}
+	if arch == "amd64" { // Windows용 프로그램을 Wine으로 실행하므로 x64에서만 된다
+		list = append(list, &appDef{id: "kakao", name: tr("카카오톡", "KakaoTalk"), display: ":2", wine: true,
+			update: []string{"kakaotalk", "update"}, run: []string{"kakaotalk", "run"}, again: []string{"kakaotalk", "show"}})
+	}
+	return list
+}
+
+func findApp(id string) *appDef {
+	for _, a := range appDefs {
+		if a.id == id {
+			return a
+		}
+	}
+	return nil
+}
+
+/* ---------- 앱 사용자로 도는 쪽 ---------- */
 
 type appHost struct {
+	app   *appDef
 	mu    sync.Mutex
 	state string // stopped, preparing, running, failed (밖에는 stopping도 알린다)
 	cmd   *exec.Cmd
@@ -63,7 +94,7 @@ func (h *appHost) open(link string) {
 			h.again = args
 			return
 		}
-		cmd := exec.Command("claude-desktop", args...)
+		cmd := command(h.app.again, args)
 		if cmd.Start() == nil {
 			go cmd.Wait()
 		}
@@ -73,27 +104,31 @@ func (h *appHost) open(link string) {
 	go h.run(args)
 }
 
+func command(name, args []string) *exec.Cmd {
+	return exec.Command(name[0], append(slices.Clone(name[1:]), args...)...)
+}
+
 func (h *appHost) run(args []string) {
 	set := func(state string, cmd *exec.Cmd) {
 		h.mu.Lock()
 		h.state, h.cmd = state, cmd
 		h.mu.Unlock()
 	}
-	up := exec.Command("claude-update")
+	up := command(h.app.update, nil)
 	up.Stdout, up.Stderr = os.Stdout, os.Stderr
 	if err := up.Run(); err != nil {
-		log.Printf(tr("Claude를 내려받지 못했습니다: %v", "Could not download Claude: %v"), err)
+		log.Printf(tr("%s 내려받기 실패: %v", "Could not download %s: %v"), h.app.name, err)
 		set("failed", nil)
 		return
 	}
-	cmd := exec.Command("run-claude", args...)
+	cmd := command(h.app.run, args)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if os.Getenv("DEBUG") != "" {
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	}
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		log.Printf(tr("Claude 실행 실패: %v", "Could not start Claude: %v"), err)
+		log.Printf(tr("%s 실행 실패: %v", "Could not start %s: %v"), h.app.name, err)
 		set("failed", nil)
 		return
 	}
@@ -106,7 +141,7 @@ func (h *appHost) run(args []string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	syscall.Kill(group, syscall.SIGKILL)
-	log.Printf(tr("Claude 종료됨 (%v)", "Claude exited (%v)"), err)
+	log.Printf(tr("%s 종료됨 (%v)", "%s exited (%v)"), h.app.name, err)
 	h.mu.Lock()
 	quit := h.quit
 	h.mu.Unlock()
@@ -143,12 +178,16 @@ func (h *appHost) stop() {
 	})
 }
 
-func runAppHost() {
-	ln, err := listenUnix(appsSocket)
+func runAppHost(id string) {
+	app := findApp(id)
+	if app == nil {
+		log.Fatalf(tr("알 수 없는 명령: %s", "Unknown command: %s"), id)
+	}
+	ln, err := listenUnix(app.hostSocket())
 	if err != nil {
 		log.Fatalf(tr("앱 실행기 오류: %v", "App launcher error: %v"), err)
 	}
-	h := &appHost{state: "stopped"}
+	h := &appHost{app: app, state: "stopped"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, h.get()) })
 	mux.HandleFunc("POST /open", func(_ http.ResponseWriter, r *http.Request) {
@@ -174,7 +213,11 @@ func listenSocket(network, path string) (net.Listener, error) {
 // openLink는 앱이 원격 Chrome에 주소를 열 때(로그인 화면 등), 그리고 Chrome이 claude: 주소로
 // 앱에 돌아갈 때 xdg-open 대신 실행된다.
 func openLink(addr string) error {
-	c, err := net.DialTimeout("unix", openSocket, 3*time.Second)
+	app := findApp(env("APP_ID", "claude")) // Chrome이 claude: 주소를 열 때는 정해져 있지 않다
+	if app == nil {
+		return errors.New(tr("열 수 없는 주소입니다", "this address cannot be opened"))
+	}
+	c, err := net.DialTimeout("unix", app.openSocket(), 3*time.Second)
 	if err != nil {
 		return err
 	}
@@ -191,22 +234,20 @@ func openLink(addr string) error {
 
 /* ---------- 서버 쪽 ---------- */
 
-// checkLink는 웹 주소와 Claude 앱 주소만 통과시킨다. file:이나 옵션처럼 보이는 값은 넘기지 않는다.
-func checkLink(s string) (link string, app, ok bool) {
+// checkLink는 웹 주소와 그 앱의 주소만 통과시킨다. file:이나 옵션처럼 보이는 값은 넘기지 않는다.
+func checkLink(s, scheme string) (link string, app, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(s))
 	if err != nil || u.Host == "" || len(s) > 8192 {
 		return "", false, false
 	}
-	switch u.Scheme {
-	case "http", "https":
+	switch {
+	case u.Scheme == "http", u.Scheme == "https":
 		return u.String(), false, true
-	case "claude":
+	case scheme != "" && u.Scheme == scheme:
 		return u.String(), true, true
 	}
 	return "", false, false
 }
-
-var hostClient = &http.Client{Timeout: 5 * time.Second, Transport: unixTransport(appsSocket)}
 
 func unixTransport(path string) *http.Transport {
 	return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -214,9 +255,12 @@ func unixTransport(path string) *http.Transport {
 	}}
 }
 
-func askHost(method, path, body string) (string, error) {
+// ask는 앱을 켜고 끄는 쪽에 묻거나 시킨다.
+func (a *appDef) ask(method, path, body string) (string, error) {
+	client := http.Client{Timeout: 5 * time.Second, Transport: unixTransport(a.hostSocket())}
+	defer client.CloseIdleConnections()
 	req, _ := http.NewRequest(method, "http://apps"+path, strings.NewReader(body))
-	r, err := hostClient.Do(req)
+	r, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -228,8 +272,8 @@ func askHost(method, path, body string) (string, error) {
 	return string(bytes.TrimSpace(b)), err
 }
 
-func (s *Server) listenOpen() {
-	ln, err := listenUnix(openSocket)
+func (s *Server) listenOpen(a *appDef) {
+	ln, err := listenUnix(a.openSocket())
 	if err != nil {
 		log.Printf(tr("앱과 Chrome을 잇는 기능을 켤 수 없습니다: %v", "Could not connect apps with Chrome: %v"), err)
 		return
@@ -243,9 +287,9 @@ func (s *Server) listenOpen() {
 			defer c.Close()
 			c.SetDeadline(time.Now().Add(5 * time.Second))
 			line, _ := bufio.NewReaderSize(c, 16<<10).ReadString('\n')
-			link, app, ok := checkLink(line)
+			link, app, ok := checkLink(line, a.scheme)
 			if ok && app {
-				ok = s.openApp(link) == nil
+				ok = s.openApp(a, link) == nil
 			} else if ok {
 				s.desktop.openChrome(link)
 				s.show(s.desktop.screen)
@@ -260,11 +304,16 @@ func (s *Server) listenOpen() {
 }
 
 // openApp은 앱을 띄운다. 화면은 앱의 창이 나타난 뒤에 넘어간다(onWindows).
-func (s *Server) openApp(link string) error {
+func (s *Server) openApp(a *appDef, link string) error {
 	s.appMu.Lock()
 	defer s.appMu.Unlock()
-	if s.app == nil {
-		sc, err := s.desktop.startAppScreen()
+	sc := s.apps[a.id]
+	if sc == nil {
+		var err error
+		s.resize.Lock()
+		w, h := s.screen.Load().w, s.screen.Load().h // 앱이 지금 화면의 가운데에 창을 띄우게 한다
+		s.resize.Unlock()
+		sc, err = s.desktop.startAppScreen(a, w, h)
 		if err == nil {
 			err = s.watch(sc)
 		}
@@ -272,17 +321,20 @@ func (s *Server) openApp(link string) error {
 			log.Printf(tr("앱 화면을 만들 수 없습니다: %v", "Could not create the app screen: %v"), err)
 			return err
 		}
-		s.app = sc
+		if s.apps == nil {
+			s.apps = map[string]*Screen{}
+		}
+		s.apps[a.id] = sc
 	}
-	s.wantApp.Store(true)
-	state, _ := askHost("GET", "/state", "")
-	if _, err := askHost("POST", "/open", link); err != nil {
+	s.wantApp.Store(sc)
+	state, _ := a.ask("GET", "/state", "")
+	if _, err := a.ask("POST", "/open", link); err != nil {
 		log.Printf(tr("앱을 열 수 없습니다: %v", "Could not open the app: %v"), err)
 		return err
 	}
-	if state == "running" && s.app.visible.Load() { // 끝나는 중이면 새 창이 뜰 때까지 기다린다
-		s.wantApp.Store(false)
-		s.show(s.app)
+	if state == "running" && sc.visible.Load() { // 끝나는 중이면 새 창이 뜰 때까지 기다린다
+		s.wantApp.Store(nil)
+		s.show(sc)
 	}
 	return nil
 }
@@ -299,7 +351,7 @@ func (s *Server) onWindows(sc *Screen, visible bool) {
 		if s.screen.Load() == sc {
 			s.show(s.desktop.screen)
 		}
-	} else if s.wantApp.CompareAndSwap(true, false) {
+	} else if s.wantApp.CompareAndSwap(sc, nil) {
 		s.show(sc)
 	}
 }
@@ -313,7 +365,7 @@ func (s *Server) show(sc *Screen) {
 		return
 	}
 	old.input.releaseAll()
-	old.ime.send('p', "")
+	old.input.compose("")
 	s.screen.Store(sc)
 	s.fullscreen, s.shrunk, s.still = sc.full.Load(), false, false
 	s.limit = s.limiters[0]
@@ -328,18 +380,18 @@ func (s *Server) show(sc *Screen) {
 		s.broadcast(*c)
 	}
 	s.broadcast(map[string]any{"t": "app", "id": sc.id})
-	s.broadcast(map[string]any{"t": "ime", "on": sc.ime.ready()})
+	s.broadcast(sc.imeState())
 }
 
-// stopApp은 서버를 끌 때 앱이 데이터를 저장하고 끝나기를 기다린다.
-func (s *Server) stopApp() {
-	if state, err := askHost("GET", "/state", ""); err != nil || state != "running" {
+// waitStop은 서버를 끌 때 앱이 데이터를 저장하고 끝나기를 기다린다.
+func (a *appDef) waitStop() {
+	if state, err := a.ask("GET", "/state", ""); err != nil || state != "running" {
 		return
 	}
-	askHost("POST", "/stop", "")
+	a.ask("POST", "/stop", "")
 	for range 50 {
 		time.Sleep(100 * time.Millisecond)
-		if state, err := askHost("GET", "/state", ""); err != nil || state == "stopped" || state == "failed" {
+		if state, err := a.ask("GET", "/state", ""); err != nil || state == "stopped" || state == "failed" {
 			return
 		}
 	}
@@ -359,31 +411,30 @@ func (s *Server) listApps(w http.ResponseWriter, _ *http.Request) {
 		list[0].State = "stopped"
 	}
 	if s.cfg.Apps {
-		state, err := askHost("GET", "/state", "")
-		if err != nil {
-			state = "failed"
+		for _, a := range appDefs {
+			state, err := a.ask("GET", "/state", "")
+			if err != nil {
+				state = "failed"
+			}
+			list = append(list, appInfo{a.id, a.name, state, now == a.id})
 		}
-		list = append(list, appInfo{"claude", "Claude", state, now == "claude"})
 	}
 	reply(w, 200, list)
 }
 
 func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 	var err error
-	if r.PathValue("id") != "chrome" && !s.cfg.Apps {
-		http.NotFound(w, r)
-		return
-	}
-	switch r.PathValue("id") + " " + r.PathValue("action") {
-	case "chrome open":
-		s.wantApp.Store(false)
+	id, action, app := r.PathValue("id"), r.PathValue("action"), findApp(r.PathValue("id"))
+	switch {
+	case id == "chrome" && action == "open":
+		s.wantApp.Store(nil)
 		s.show(s.desktop.screen)
 		go s.desktop.openChrome("")
-	case "claude open":
-		err = s.openApp("")
-	case "claude stop":
-		s.wantApp.Store(false)
-		_, err = askHost("POST", "/stop", "")
+	case app != nil && s.cfg.Apps && action == "open":
+		err = s.openApp(app, "")
+	case app != nil && s.cfg.Apps && action == "stop":
+		s.wantApp.Store(nil)
+		_, err = app.ask("POST", "/stop", "")
 	default:
 		http.NotFound(w, r)
 		return

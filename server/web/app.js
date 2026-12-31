@@ -19,6 +19,7 @@ const T = ko ? {
     pick: '원격 Chrome이 파일을 기다립니다.', pickDir: '원격 Chrome이 폴더를 기다립니다.', choose: '파일 고르기', chooseDir: '폴더 고르기', cancel: '취소',
     up: (n, p) => `파일 ${n}개 올리는 중 ${p}%`, fail: '파일을 올리지 못했습니다. 연결을 확인하고 다시 시도하세요.', space: '서버의 디스크 공간이 부족해 파일을 올리지 못했습니다.', bad: (n) => `이름 때문에 올릴 수 없는 파일입니다: ${n}`,
   },
+  names: { chrome: 'Chrome', claude: 'Claude', kakao: '카카오톡' },
   menu: '메뉴', keyboard: '키보드', appsTitle: '앱', hintMouse: '마우스를 오른쪽 아래 구석으로 가져가면 메뉴 단추가 나옵니다.', hintTouch: '이 손잡이를 누르면 메뉴가 열립니다. 화면을 건드리면 잠깐 나타납니다.',
   gone: '열려 있는 Chrome 창이 없습니다.', openChrome: 'Chrome 열기',
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
@@ -42,6 +43,7 @@ const T = ko ? {
     pick: 'The remote Chrome is waiting for a file.', pickDir: 'The remote Chrome is waiting for a folder.', choose: 'Choose files', chooseDir: 'Choose a folder', cancel: 'Cancel',
     up: (n, p) => `Uploading ${n} ${n === 1 ? 'file' : 'files'}: ${p}%`, fail: 'The upload failed. Check your connection and try again.', space: 'The upload failed because the server is out of disk space.', bad: (n) => `This file cannot be uploaded because of its name: ${n}`,
   },
+  names: { chrome: 'Chrome', claude: 'Claude', kakao: 'KakaoTalk' },
   menu: 'Menu', keyboard: 'Keyboard', appsTitle: 'Apps', hintMouse: 'Move the mouse to the bottom right corner to show the menu button.', hintTouch: 'Tap this handle to open the menu. It appears for a moment when you touch the screen.',
   gone: 'No Chrome window is open.', openChrome: 'Open Chrome',
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
@@ -200,9 +202,9 @@ async function onMessage(m) {
   else if (m.t === 'error') setTimeout(() => send({ t: 'ice' }), 2000);
   else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
   else if (m.t === 'clip') setClipboard(m.s);
-  else if (m.t === 'ime') { remoteIme = m.on; if (remoteIme) keys.classList.remove('floating'); remoteFocus(m.on); }
+  else if (m.t === 'ime') { remoteIme = m.on; imeLive = m.live; if (remoteIme) keys.classList.remove('floating'); remoteFocus(m.on && !m.live); }
   else if (m.t === 'gone') { chromeGone = m.on; showGone(); }
-  else if (m.t === 'app') { appId = m.id; showGone(); document.title = m.id === 'chrome' ? 'Chrome' : 'Claude'; waitApp(null); }
+  else if (m.t === 'app') { appId = m.id; showGone(); document.title = T.names[m.id] || m.id; waitApp(null); }
   else if (m.t === 'stat') server = m;
   else if (m.t === 'file') gotFile(m);
   else if (m.t === 'filedone') { const c = cards.get(m.id); if (c) { cards.delete(m.id); c.remove(); } }
@@ -341,7 +343,7 @@ function tapped(y) {
   tapY = y;
   tapTime = Date.now();
   clearTimeout(kbTimer);
-  if (!remoteIme) return; // 입력창을 눌렀다면 서버가 곧 알려 준다
+  if (!remoteIme || imeLive) return; // 입력창을 눌렀다면 서버가 곧 알려 준다. 알 수 없는 앱에서는 메뉴의 키보드로 연다
   // 이미 입력창에 있었다. iOS는 누른 순간에만 키보드를 열어 주고, 다른 곳은 입력창을 벗어났는지 기다려 본다.
   if (ios) { if (!keyboard) setKeyboard(true); } else kbTimer = setTimeout(() => { if (remoteIme) setKeyboard(true); }, 300);
 }
@@ -544,7 +546,7 @@ keys.addEventListener('blur', () => setTimeout(() => {
 
 // 한글은 내 컴퓨터의 입력기로 조합한다. 조합 중인 글자는 원격 입력창에 바로 보이고,
 // 원격에 글자를 받을 입력창이 없을 때만 클릭한 자리에 임시로 띄운다.
-let remoteIme = false;
+let remoteIme = false, imeLive = false;
 keys.addEventListener('compositionstart', () => {
   keys.classList.add('composing');
   keys.classList.toggle('floating', !remoteIme);
@@ -616,7 +618,7 @@ function showGone() {
 }
 $('b-chrome').onclick = () => { act({ id: 'chrome' }, 'open'); keys.focus(); };
 async function getApps() {
-  try { const r = await fetch('api/apps'); if (r.ok) return await r.json(); } catch { /* 서버가 아직 꺼져 있음 */ }
+  try { const r = await fetch('api/apps'); if (r.ok) return (await r.json()).map((a) => ({ ...a, name: T.names[a.id] || a.name })); } catch { /* 서버가 아직 꺼져 있음 */ }
   return [];
 }
 const act = (a, what) => fetch(`api/apps/${a.id}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.ok, () => false);

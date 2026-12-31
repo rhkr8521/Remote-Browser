@@ -4,7 +4,13 @@ WORKDIR /src
 # 원격 입력창 안에서 한글을 조합해 보여 주는 GTK 입력기
 RUN apt-get update && apt-get install -y --no-install-recommends libgtk-3-dev && rm -rf /var/lib/apt/lists/*
 COPY ime/im-rb.c /ime/
+# 카카오톡이 한국어로 나오려면 한국어 로캘이 필요하다
+RUN apt-get update && apt-get install -y --no-install-recommends locales && rm -rf /var/lib/apt/lists/* && localedef -i ko_KR -f UTF-8 /ko_KR.utf8
 RUN gcc -O2 -Wall -Wno-unused-parameter -shared -fPIC -o /im-rb.so /ime/im-rb.c $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0)
+# Wine으로 실행하는 앱에 글자를 넣는 Windows용 도우미 (x64만)
+COPY ime/rb-type.c /ime/
+RUN mkdir /wine; if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 && rm -rf /var/lib/apt/lists/* && \
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -o /wine/rb-type.exe /ime/rb-type.c; fi
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
@@ -15,7 +21,7 @@ FROM debian:trixie-slim AS base
 # Intel GPU는 세대에 따라 인코딩에 non-free 드라이버나 i965가 필요하다.
 RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; apt-get update; \
     arch=$(dpkg --print-architecture); \
-    gpu=""; if [ "$arch" = amd64 ]; then gpu="intel-media-va-driver-non-free i965-va-driver"; fi; \
+    x64=""; if [ "$arch" = amd64 ]; then x64="intel-media-va-driver-non-free i965-va-driver osslsigncode"; fi; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl tini util-linux tzdata \
       git openssh-client ripgrep jq less nano unzip procps python3 \
@@ -24,7 +30,7 @@ RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/so
       xvfb tigervnc-standalone-server openbox x11-xserver-utils x11-xkb-utils xkb-data xclip \
       pulseaudio libyuv0 \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
-      gstreamer1.0-pulseaudio gstreamer1.0-x mesa-va-drivers $gpu \
+      gstreamer1.0-pulseaudio gstreamer1.0-x mesa-va-drivers $x64 \
       fonts-noto-cjk fonts-noto-color-emoji fonts-liberation; \
     curl -fsSL -o /usr/share/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub; \
     curl -fsSL -o /usr/share/keyrings/claude-desktop.asc https://downloads.claude.ai/claude-desktop/key.asc; \
@@ -34,11 +40,16 @@ RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/so
     rm -rf /opt/google /tmp/chrome.deb /var/lib/apt/lists/* /etc/apt/sources.list.d/google-chrome*; \
     mkdir -p /opt
 FROM base
-# app은 문지기(로그인), dev는 Claude 앱을 실행한다. Chrome은 계정마다 64001번부터 쓴다.
+# app은 문지기(로그인), dev는 Claude, kakao는 카카오톡을 실행한다. Chrome은 계정마다 64001번(64002번은 빼고)부터 쓴다.
+# Wine은 카카오톡을 처음 켤 때 kakao의 폴더에 받는다. 정해진 자리에서만 돌아서 그곳을 가리키게 한다.
 RUN set -e; groupadd -g 64000 app; useradd -m -u 64000 -g app app; \
     groupadd -g 1000 dev; useradd -M -d /data/dev -s /bin/bash -u 1000 -g dev dev; \
-    install -d -o dev -g dev /workspace
-COPY docker/openbox.xml docker/dbus.conf /etc/remote-browser/
+    groupadd -g 64002 kakao; useradd -M -d /data/kakao -s /usr/sbin/nologin -u 64002 -g kakao kakao; \
+    install -d -o dev -g dev /workspace; \
+    if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      for d in lib/wine lib/x86_64-linux-gnu/wine share/wine; do ln -s "/data/kakao/.local/lib/wine/usr/$d" "/usr/$d"; done; \
+    fi
+COPY docker/openbox.xml docker/dbus.conf docker/kakao.reg /etc/remote-browser/
 COPY docker/chrome-policy.json /etc/opt/chrome/policies/managed/remote-browser.json
 COPY docker/chrome.list docker/chrome-apt.conf docker/claude.list ime/immodules.cache /etc/remote-browser/
 COPY docker/chrome-update.sh /usr/local/bin/chrome-update
@@ -46,9 +57,12 @@ COPY docker/google-chrome-stable /usr/local/bin/google-chrome-stable
 COPY docker/claude-update.sh /usr/local/bin/claude-update
 COPY docker/run-claude.sh /usr/local/bin/run-claude
 COPY docker/claude-desktop.sh /usr/local/bin/claude-desktop
+COPY docker/kakaotalk.sh /usr/local/bin/kakaotalk
+COPY docker/wine-slim.py /usr/local/lib/remote-browser/wine-slim.py
 COPY docker/xdg-open.sh /usr/local/bin/xdg-open
 COPY docker/entrypoint.sh /entrypoint.sh
-COPY --from=build /im-rb.so /usr/lib/remote-browser/im-rb.so
+COPY --from=build /ko_KR.utf8 /usr/lib/locale/ko_KR.utf8
+COPY --from=build /im-rb.so /wine/ /usr/lib/remote-browser/
 COPY --from=build /remote-browser /usr/local/bin/remote-browser
 
 ENV DISPLAY=:0 DATA_DIR=/data PORT=8080 GST_REGISTRY_FORK=no

@@ -34,8 +34,8 @@ type Server struct {
 	screen  atomic.Pointer[Screen] // 지금 보내는 화면. 바꿀 때는 resize를 잡는다
 
 	appMu   sync.Mutex
-	app     *Screen // 앱 화면. 처음 열 때 만든다
-	wantApp atomic.Bool
+	apps    map[string]*Screen     // 앱마다 하나씩 처음 열 때 만드는 화면
+	wantApp atomic.Pointer[Screen] // 창이 뜨면 바로 보여 줄 앱
 
 	chromeGone atomic.Bool // 보이는 Chrome 창이 없다(닫았거나 최소화했다)
 
@@ -93,8 +93,8 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "apps" {
-		runAppHost()
+	if len(os.Args) > 2 && os.Args[1] == "apps" {
+		runAppHost(os.Args[2])
 	}
 	if len(os.Args) > 2 && os.Args[1] == "open" {
 		if err := openLink(os.Args[2]); err != nil {
@@ -175,7 +175,9 @@ func runWorker() {
 		s.launch.Do(desktop.startChrome)
 	}
 	if cfg.Apps {
-		go s.listenOpen()
+		for _, a := range appDefs {
+			go s.listenOpen(a)
+		}
 	}
 	ln, err := listenUnix(filepath.Join(dir, "http.sock"))
 	if err != nil {
@@ -191,8 +193,10 @@ func runWorker() {
 	<-sig
 	var wg sync.WaitGroup
 	if cfg.Apps {
-		wg.Add(1)
-		go func() { defer wg.Done(); s.stopApp() }()
+		for _, a := range appDefs {
+			wg.Add(1)
+			go func() { defer wg.Done(); a.waitStop() }()
+		}
 	}
 	desktop.stop()
 	wg.Wait()
@@ -272,7 +276,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	s.clients[c] = struct{}{}
 	sc := s.screen.Load()
 	c.send <- map[string]any{"t": "app", "id": sc.id}
-	c.send <- map[string]any{"t": "ime", "on": sc.ime.ready()}
+	c.send <- sc.imeState()
 	c.send <- map[string]any{"t": "gone", "on": s.chromeGone.Load()}
 	if m := sc.cursor.Load(); m != nil {
 		c.send <- *m
@@ -571,9 +575,9 @@ func (s *Server) watch(sc *Screen) (err error) {
 		return err
 	}
 	active := func() bool { return s.screen.Load() == sc }
-	if sc.ime, err = newIME(sc.imeSocket, func(on bool) {
+	if sc.ime, err = newIME(sc.imeSocket, func(bool) {
 		if active() {
-			s.broadcast(map[string]any{"t": "ime", "on": on})
+			s.broadcast(sc.imeState())
 		}
 	}); err != nil {
 		return err
