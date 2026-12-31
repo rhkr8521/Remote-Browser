@@ -98,7 +98,10 @@ func gpuFlags(node string) []string {
 	// 가상 화면에는 실제 수직동기가 없어 기다리면 오히려 프레임을 놓친다.
 	return []string{"--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl-egl", "--disable-gpu-vsync", "--render-node-override=" + node,
 		// GPU가 푼 영상은 이 가상 화면에 그릴 수 없어 재생이 오류로 멈춘다.
-		"--disable-accelerated-video-decode", "--disable-gpu-memory-buffer-video-frames"}
+		"--disable-accelerated-video-decode", "--disable-gpu-memory-buffer-video-frames",
+		// Xvnc는 마우스에 종류를 적지 않아 Chrome이 마우스가 없는 컴퓨터로 본다. 그러면 마우스를 올려야 나오는
+		// 메뉴가 숨고, 유튜브는 정상 브라우저로 보지 않아 영상을 끝까지 주지 않는다. Xvfb에서와 같은 값을 알려 준다.
+		"--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"}
 }
 
 // gpuScreen은 GPU로 그릴 수 있는(DRI3) 가상 화면이다. VNC 접속은 쓰지 않으므로

@@ -105,7 +105,7 @@ docker compose -f compose.yml -f compose.gpu.yml up -d
 3. 대시보드의 **Realtime**에서 TURN 키를 만듭니다. Turn Token ID와 API Token이 나옵니다.
 4. 서버에서 `sudo remote-browser cloudflare`를 실행하고 두 값을 넣습니다. 접속한 사람의 주소를 구분하도록 `TRUST_PROXY`도 함께 켜집니다.
 
-Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 넣습니다. IP 주소로 접속하면 중계를 거치지 않고 바로 연결됩니다. 인터넷에 공개되므로 비밀번호는 길게 정하세요. [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)를 앞에 두면 허용한 사람만 로그인 화면을 볼 수 있습니다.
+Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 넣습니다. 서버와 같은 내부망에서 접속하면 도메인 주소를 써도 영상은 중계를 거치지 않고 바로 연결됩니다(Compose는 `PUBLIC_IP`에 서버의 내부 주소를 적어야 합니다). 인터넷에 공개되므로 비밀번호는 길게 정하세요. [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)를 앞에 두면 허용한 사람만 로그인 화면을 볼 수 있습니다.
 
 ## 사용법
 

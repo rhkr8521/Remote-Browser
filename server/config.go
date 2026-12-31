@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ type Config struct {
 	Username     string
 	Password     string
 	PublicIPs    []string
+	LanIP        string // 이 서버의 내부망 주소. 관리 명령이 시작할 때 알려 준다
 	TurnAPI      string
 	TurnID       string
 	TurnToken    string
@@ -100,6 +102,9 @@ func loadConfig(gate bool) *Config {
 		if ip = strings.TrimSpace(ip); ip != "" {
 			c.PublicIPs = append(c.PublicIPs, ip)
 		}
+	}
+	if ip := net.ParseIP(env("LAN_IP", "")).To4(); ip != nil && ip.IsPrivate() {
+		c.LanIP = ip.String()
 	}
 	// 앱은 명령을 실행할 수 있으므로 로그인 없이는 열어 주지 않는다.
 	c.Apps = c.Apps && c.Auth && os.Getenv("APPS_READY") == "1"

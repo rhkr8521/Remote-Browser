@@ -782,6 +782,9 @@ lan_clear() {
   done
 }
 
+# lan_ip는 인터넷으로 나갈 때 쓰는 이 서버의 주소다.
+lan_ip() { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1 || true; }
+
 # 컨테이너가 먼저 거는 접속 중 내부망, 이 서버, 다른 컨테이너로 가는 것을 버린다.
 # mangle 표에서 막으므로 Docker나 ufw가 규칙을 다시 만들어도 순서가 밀리지 않는다.
 lan_block() {
@@ -936,6 +939,8 @@ cmd_run() {
   args=(--rm --name "$NAME" --hostname "$NAME" --shm-size 2g --security-opt seccomp=unconfined
     --env-file "$CONF" -e "PORT=$port" -e "LOG_LANG=$UI" -v "$NAME:/data"
   )
+  # 도메인으로 접속해도 같은 내부망에 있으면 영상을 중계하지 않고 바로 보내는 데 쓴다.
+  args+=(-e "LAN_IP=$(lan_ip)")
   case "$(get TRUST_PROXY false | tr "[:upper:]" "[:lower:]")" in
     false | off | no | 0) args+=(-p "$port:$port/tcp" -p "$port:$port/udp") ;;
     *)

@@ -148,6 +148,19 @@ func TestHostCandidates(t *testing.T) {
 	}
 }
 
+func TestHostIPs(t *testing.T) {
+	s := &Server{cfg: &Config{LanIP: "192.168.0.10"}}
+	for host, want := range map[string]string{"10.1.2.3": "10.1.2.3", "localhost": "127.0.0.1", "nowhere.invalid": "192.168.0.10"} {
+		if got := strings.Join(s.hostIPs(host), " "); got != want {
+			t.Errorf("%s: %q", host, got)
+		}
+	}
+	s.cfg.PublicIPs = []string{"203.0.113.5"} // 직접 정한 주소가 먼저다
+	if got := strings.Join(s.hostIPs("nowhere.invalid"), " "); got != "203.0.113.5" {
+		t.Error(got)
+	}
+}
+
 func TestRateControl(t *testing.T) {
 	clock := time.Now()
 	r := newRateControl(12000)

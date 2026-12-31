@@ -542,8 +542,13 @@ func (s *Server) hostIPs(host string) []string {
 	defer cancel()
 	ips, _ := net.DefaultResolver.LookupIP(ctx, "ip4", host)
 	var out []string
+	// 터널의 도메인으로 접속하면 이름으로는 서버를 찾을 수 없다. 같은 내부망에 있는 사람까지
+	// 중계를 거쳐 인터넷을 돌아오지 않게 내부망 주소도 알려 준다. 닿지 않는 곳에서는 전처럼 중계로 연결된다.
+	if s.cfg.LanIP != "" {
+		out = append(out, s.cfg.LanIP)
+	}
 	for _, ip := range ips {
-		if len(out) < 4 {
+		if len(out) < 4 && ip.String() != s.cfg.LanIP {
 			out = append(out, ip.String())
 		}
 	}
