@@ -247,7 +247,10 @@ function pos(e) {
   return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - top - (bh - vh * k) / 2) / k, vh) };
 }
 const onUI = (e) => e.target.closest('#bar, #touch, #unmute, #files, #gone');
-screenEl.addEventListener('pointermove', (e) => { if (!onUI(e)) send({ t: 'm', ...pos(e) }); });
+screenEl.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') fingerMove(e);
+  else if (!onUI(e)) send({ t: 'm', ...pos(e) });
+});
 screenEl.addEventListener('pointerdown', (e) => {
   flushClipboard();
   setTouch(e.pointerType === 'touch');
@@ -255,21 +258,20 @@ screenEl.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   unmute();
   toggleBar(false);
-  tap = touch ? { x: e.clientX, y: e.clientY, moved: false } : null;
   screenEl.setPointerCapture(e.pointerId);
   // 한글 조합 중에 클릭하면 조합하던 글자를 먼저 확정한다.
   if (keys.classList.contains('composing')) keys.blur();
   keys.style.left = Math.min(e.clientX, screenEl.clientWidth - 120) + 'px';
   keys.style.top = Math.min(e.clientY + 14, screenEl.clientHeight - 30) + 'px';
   keys.focus({ preventScroll: true });
-  send({ t: 'b', b: e.button, d: true, ...pos(e) });
+  if (touch) fingerDown(e);
+  else send({ t: 'b', b: e.button, d: true, ...pos(e) });
 });
 screenEl.addEventListener('pointerup', (e) => {
-  if (onUI(e)) return;
-  send({ t: 'b', b: e.button, d: false, ...pos(e) });
-  if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) tapped(pos(e).y);
+  if (e.pointerType === 'touch') fingerUp(e);
+  else if (!onUI(e)) send({ t: 'b', b: e.button, d: false, ...pos(e) });
 });
-screenEl.addEventListener('pointercancel', () => send({ t: 'up' }));
+screenEl.addEventListener('pointercancel', () => { if (finger) clearTimeout(finger.timer); finger = null; send({ t: 'up' }); });
 screenEl.addEventListener('contextmenu', (e) => e.preventDefault());
 let wx = 0, wy = 0;
 screenEl.addEventListener('wheel', (e) => {
@@ -285,7 +287,7 @@ screenEl.addEventListener('wheel', (e) => {
 // inputmode=none으로 포커스만 두어 키보드가 가리지 않게 한다.
 const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (mac && navigator.maxTouchPoints > 1);
 const EMPTY = '    '; // 빈칸이 있어야 화면 키보드의 지우기를 알아챌 수 있다
-let touch = false, tap = null, tapTime = 0, tapY = 0, keyboard = false, kbTimer, shift = 0;
+let touch = false, tapTime = 0, tapY = 0, keyboard = false, kbTimer, shift = 0;
 function clearKeys() {
   keys.value = typed = touch ? EMPTY : '';
   if (touch) keys.setSelectionRange(EMPTY.length, EMPTY.length);
@@ -335,6 +337,72 @@ function fitKeyboard() {
   screenEl.style.setProperty('--kb', open ? `${Math.max(0, hidden - v.offsetTop)}px` : '0px');
 }
 if (window.visualViewport) for (const t of ['resize', 'scroll']) visualViewport.addEventListener(t, fitKeyboard);
+
+// 짧게 누르면 클릭, 밀면 스크롤, 길게 누르면 오른쪽 클릭, 길게 누른 채 움직이면 끌기.
+const NOTCH = 120; // 원격 Chrome이 휠 한 칸에 움직이는 픽셀
+let finger = null, gliding = 0, restX = 0, restY = 0;
+function scrollRemote(dx, dy) {
+  const k = desk ? Math.min(screenEl.clientWidth / desk.w, screenEl.clientHeight / desk.h) : 1;
+  restX += dx / k; restY += dy / k;
+  const x = Math.round(restX / NOTCH), y = Math.round(restY / NOTCH);
+  if (x || y) { restX -= x * NOTCH; restY -= y * NOTCH; send({ t: 'w', x, y }); }
+}
+function fingerDown(e) {
+  if (finger) return; // 두 번째 손가락
+  const f = finger = { id: e.pointerId, x: e.clientX, y: e.clientY, p: pos(e), t: e.timeStamp, vx: 0, vy: 0, axis: '', mode: gliding ? 'stop' : 'tap' };
+  cancelAnimationFrame(gliding);
+  gliding = 0;
+  send({ t: 'm', ...f.p });
+  if (f.mode === 'tap') f.timer = setTimeout(() => { f.mode = 'hold'; if (navigator.vibrate) navigator.vibrate(15); }, 500);
+}
+function fingerMove(e) {
+  const f = finger;
+  if (!f || e.pointerId !== f.id) return;
+  const dx = f.x - e.clientX, dy = f.y - e.clientY;
+  if (f.mode === 'drag') return send({ t: 'm', ...pos(e) });
+  if (f.mode !== 'scroll') {
+    if (Math.hypot(dx, dy) < 10) return;
+    clearTimeout(f.timer);
+    if (f.mode === 'hold') {
+      f.mode = 'drag';
+      send({ t: 'b', b: 0, d: true, ...f.p });
+      return send({ t: 'm', ...pos(e) });
+    }
+    f.mode = 'scroll';
+    // 거의 곧게 밀었으면 옆으로 흔들리지 않게 한 방향으로만 움직인다.
+    f.axis = Math.abs(dy) > Math.abs(dx) * 2 ? 'y' : Math.abs(dx) > Math.abs(dy) * 2 ? 'x' : '';
+    restX = restY = 0;
+  }
+  const mx = f.axis === 'y' ? 0 : dx, my = f.axis === 'x' ? 0 : dy, dt = Math.max(1, e.timeStamp - f.t);
+  f.vx = f.vx * 0.6 + (mx / dt) * 0.4;
+  f.vy = f.vy * 0.6 + (my / dt) * 0.4;
+  f.x = e.clientX; f.y = e.clientY; f.t = e.timeStamp;
+  scrollRemote(mx, my);
+}
+function fingerUp(e) {
+  const f = finger;
+  if (!f || e.pointerId !== f.id) return;
+  finger = null;
+  clearTimeout(f.timer);
+  const click = (b) => { send({ t: 'b', b, d: true, ...f.p }); send({ t: 'b', b, d: false, ...f.p }); };
+  if (f.mode === 'tap') { click(0); tapped(f.p.y); }
+  else if (f.mode === 'hold') click(2);
+  else if (f.mode === 'drag') send({ t: 'b', b: 0, d: false, ...pos(e) });
+  else if (f.mode === 'scroll' && e.timeStamp - f.t < 80) glide(f.vx, f.vy);
+}
+// 손을 떼도 조금 더 미끄러진다. 다시 대면 멈춘다.
+function glide(vx, vy) {
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(50, now - last), slow = 0.997 ** dt;
+    last = now;
+    vx *= slow; vy *= slow;
+    if (Math.hypot(vx, vy) < 0.08) { gliding = 0; return; }
+    scrollRemote(vx * dt, vy * dt);
+    gliding = requestAnimationFrame(step);
+  };
+  gliding = requestAnimationFrame(step);
+}
 
 function toggleBar(on) {
   $('bar').classList.toggle('open', on);
