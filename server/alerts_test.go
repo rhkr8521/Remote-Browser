@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"testing"
 	"time"
@@ -132,10 +133,14 @@ func TestCard(t *testing.T) {
 	for _, size := range [][2]int{{320, 105}, {321, 110}, {200, 180}} {
 		p := image.NewRGBA(image.Rect(0, 0, size[0], size[1]))
 		p.Set(size[0]-1, size[1]-1, color.RGBA{255, 0, 0, 255})
-		got, err := png.Decode(bytes.NewReader(card(p)))
+		big, err := png.Decode(bytes.NewReader(card(p)))
 		if err != nil {
 			t.Fatal(err)
 		}
+		if b := big.Bounds(); b.Dx() != cardWidth || b.Dy() < cardWidth/2-2 || b.Dy() > cardWidth/2+2 {
+			t.Errorf("%v: 키운 크기 %v", size, b)
+		}
+		got := frame(p)
 		b := got.Bounds()
 		if d := b.Dx() - 2*b.Dy(); d < -1 || d > 1 || b.Dx() < size[0] || b.Dy() < size[1] {
 			t.Errorf("%v: %v", size, b)
@@ -143,6 +148,16 @@ func TestCard(t *testing.T) {
 		if r, _, _, _ := got.At((b.Dx()-size[0])/2+size[0]-1, (b.Dy()-size[1])/2+size[1]-1).RGBA(); r != 0xffff {
 			t.Errorf("%v: 사진이 가운데에 없음", size)
 		}
+	}
+	flat := image.NewRGBA(image.Rect(0, 0, 10, 5))
+	draw.Draw(flat, flat.Rect, image.NewUniform(color.RGBA{10, 200, 255, 255}), image.Point{}, draw.Src)
+	flat.Set(9, 4, color.RGBA{255, 0, 0, 255})
+	big := enlarge(flat, 30)
+	if big.Rect.Dx() != 30 || big.Rect.Dy() != 15 || big.RGBAAt(0, 0) != flat.RGBAAt(0, 0) || big.RGBAAt(15, 7) != flat.RGBAAt(5, 2) || big.RGBAAt(29, 14) != flat.RGBAAt(9, 4) {
+		t.Errorf("키운 그림이 다름: %v %v %v", big.Rect, big.RGBAAt(15, 7), big.RGBAAt(29, 14))
+	}
+	if enlarge(flat, 5) != flat {
+		t.Error("큰 그림은 그대로 두어야 한다")
 	}
 	if card(nil) != nil {
 		t.Error("사진이 없는데 만들었다")
