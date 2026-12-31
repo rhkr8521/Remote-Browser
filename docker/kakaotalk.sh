@@ -57,7 +57,9 @@ signed_by_kakao() {
 }
 
 get_kakaotalk() {
-  head=$(curl -fsSI -m 20 "$url" | tr -d '\r' | sed -n 's/^\(Last-Modified\|Content-Length\): //Ip') && [ -n "$head" ] || return 1
+  # 이미 설치돼 있으면 오래 기다리지 않고 있는 것을 쓴다. 처음이면 잠깐의 끊김은 다시 시도한다.
+  tries=4; [ -e "$HOME/.kakaotalk-version" ] && tries=0
+  head=$(curl -fsSI -m 20 --retry "$tries" --retry-connrefused "$url" | tr -d '\r' | sed -n 's/^\(Last-Modified\|Content-Length\): //Ip') && [ -n "$head" ] || return 1
   [ ! -f "$exe" ] || [ "$head" != "$(cat "$HOME/.kakaotalk-version" 2>/dev/null)" ] || return 0
   say "$(t "카카오톡을 카카오에서 내려받습니다 (약 90MB)" "Downloading KakaoTalk from Kakao (about 90 MB)")"
   curl -fsS --proto '=https' --retry 3 --max-time 1800 -o "$work/setup.exe" "$url" || return 1
