@@ -45,7 +45,7 @@ sudo remote-browser setup
 | `sudo remote-browser logs login` | 로그인 성공과 실패, 차단, 접속 기록 (`logs all`은 전체) |
 | `sudo remote-browser blocked` | 차단된 주소 보기 |
 | `sudo remote-browser unblock <주소>` | 차단 해제 (모두 풀려면 `all`) |
-| `sudo apt upgrade` | remote-browser 업데이트 |
+| `sudo apt upgrade` | remote-browser 업데이트. 새 버전이 정상으로 켜지면 이전 버전의 이미지는 저절로 지웁니다 |
 | `sudo apt purge remote-browser` | 삭제. 브라우저 데이터는 `sudo docker volume rm remote-browser`로 지움 |
 
 ### 계정 여러 개

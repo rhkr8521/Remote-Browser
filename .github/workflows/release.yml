@@ -203,6 +203,9 @@ jobs:
           sudo apt-get install -y remote-browser
           printf '8080\nci-test-only\nci-test-only\n' | sudo remote-browser setup
           curl -fs -H 'Content-Type: application/json' -d '{"password":"ci-test-only"}' localhost:8080/api/login
+          # 이전 버전의 이미지만 지워야 한다. 아래에서 다시 시작한 뒤에 확인한다
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          for tag in 0.0.1 999.0.0 mine; do sudo docker tag "$image:${GITHUB_REF_NAME#v}" "$image:$tag"; done
           # 내부망 차단, 로그인 차단과 해제, 기록
           reach() { sudo docker exec remote-browser curl -s -o /dev/null -m 5 "$1"; }
           me=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
@@ -263,6 +266,9 @@ jobs:
           sudo remote-browser blocked | tee blocked.txt
           grep -q '10\.99\.0\.2' blocked.txt || { echo "::error::실제 주소가 기록되지 않음"; exit 1; }
           if grep -q '203\.0\.113' blocked.txt; then echo "::error::지어낸 주소가 차단됨"; exit 1; fi
+          for i in $(seq 90); do sudo docker image inspect "$image:0.0.1" >/dev/null 2>&1 || break; sleep 1; done
+          tags=$(sudo docker images "$image" --format '{{.Tag}}' | sort | paste -sd ' ')
+          test "$tags" = "$(printf '%s\n' "${GITHUB_REF_NAME#v}" 999.0.0 mine | sort | paste -sd ' ')" || { echo "::error::남은 이미지가 다름: $tags"; exit 1; }
           # 시스템 언어가 한국어면 한국어, 그 외에는 영어
           LANG=ko_KR.UTF-8 remote-browser help | grep -q '사용법' || { echo "::error::한국어로 나오지 않음"; exit 1; }
           LANG=fr_FR.UTF-8 remote-browser help | grep -q 'Usage' || { echo "::error::영어로 나오지 않음"; exit 1; }

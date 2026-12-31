@@ -862,6 +862,25 @@ cmd_pull() {
   docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img"
 }
 
+# 업데이트할 때마다 쌓이는 이전 버전의 이미지를 지운다. 이 버전이 정상으로 켜진 것을 확인한 뒤에만 지워서,
+# 켜지지 않을 때 돌아갈 곳을 남겨 둔다. 데이터는 볼륨에 있어 영향을 받지 않는다.
+tidy_images() {
+  local repo=${DEFAULT_IMAGE%:*} i tag n=0
+  [ "$(image)" = "$DEFAULT_IMAGE" ] || return 0 # 이미지를 직접 정했으면 건드리지 않는다
+  for ((i = 0; i < 180; i++)); do
+    sleep 5
+    if [ "$(docker inspect -f '{{.Config.Image}} {{.State.Health.Status}}' "$NAME" 2>/dev/null)" = "$DEFAULT_IMAGE healthy" ]; then break; fi
+  done
+  [ "$i" -lt 180 ] || return 0
+  while read -r tag; do
+    [[ $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$tag" != "$VERSION" ] || continue
+    # 업데이트하려고 미리 받아 둔 새 버전은 남긴다
+    [ "$(printf '%s\n' "$tag" "$VERSION" | sort -V | head -n1)" = "$tag" ] || continue
+    if docker rmi "$repo:$tag" >/dev/null 2>&1; then n=$((n + 1)); fi # 다른 컨테이너가 쓰고 있으면 지워지지 않는다
+  done < <(docker images "$repo" --format '{{.Tag}}' 2>/dev/null)
+  if [ "$n" -gt 0 ]; then t "이전 버전 이미지 ${n}개를 지웠습니다" "Removed $n image(s) of previous versions"; echo; fi
+}
+
 # 화면에 나온 내용을 날짜와 함께 서버의 파일에도 남긴다. journald는 오래된 기록을 지울 수 있다.
 save_log() {
   local line
@@ -979,6 +998,7 @@ cmd_run() {
       args+=(-e "GPU_NOTE=$NV_WHY")
     fi
   fi
+  tidy_images &
   exec docker run "${args[@]}" "$(image)"
 }
 
