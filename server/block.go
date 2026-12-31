@@ -19,9 +19,10 @@ const (
 )
 
 type failure struct {
-	Count   int       `json:"count"`
-	Last    time.Time `json:"last"`
-	Blocked bool      `json:"blocked,omitempty"`
+	Count   int         `json:"count"`
+	By      map[int]int `json:"by,omitempty"` // 계정마다 틀린 횟수. 없는 아이디는 0
+	Last    time.Time   `json:"last"`
+	Blocked bool        `json:"blocked,omitempty"`
 }
 
 // ipKey는 차단 단위다. IPv6는 한 사람이 주소를 얼마든지 바꿀 수 있어 /64로 묶는다.
@@ -68,7 +69,7 @@ func (a *Auth) save() {
 }
 
 // fail은 틀린 로그인을 세고, 남은 기회를 돌려준다. a.mu를 잡고 부른다.
-func (a *Auth) fail(key string, limit int) int {
+func (a *Auth) fail(key string, limit, uid int) int {
 	f := a.fails[key]
 	if f == nil || (!f.Blocked && time.Since(f.Last) > failMemory) {
 		if len(a.fails) >= maxTracked {
@@ -78,10 +79,32 @@ func (a *Auth) fail(key string, limit int) int {
 		a.fails[key] = f
 	}
 	f.Count++
+	if f.By == nil {
+		f.By = map[int]int{}
+	}
+	f.By[uid]++
 	f.Last = time.Now()
 	f.Blocked = f.Count >= limit
 	a.save()
 	return max(limit-f.Count, 0)
+}
+
+// forgive는 로그인에 성공한 계정이 틀렸던 횟수만 지운다. 모두 지우면 계정 하나를 가진 사람이
+// 자기 계정으로 로그인해 가며 다른 계정의 비밀번호를 끝없이 맞혀 볼 수 있다. a.mu를 잡고 부른다.
+func (a *Auth) forgive(key, otp string, uid int) {
+	f := a.fails[key]
+	if f == nil && a.fails[otp] == nil {
+		return
+	}
+	delete(a.fails, otp)
+	if f != nil {
+		f.Count -= f.By[uid]
+		delete(f.By, uid)
+		if f.Count <= 0 || !a.users.many() { // 계정이 하나면 노릴 다른 계정이 없다
+			delete(a.fails, key)
+		}
+	}
+	a.save()
 }
 
 func (a *Auth) unlock(key string) {

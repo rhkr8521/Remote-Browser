@@ -675,6 +675,20 @@ workspace_problem() {
       t "시스템 폴더는 연결할 수 없습니다: $1" "System folders can't be connected: $1"; return ;;
     *[,:\"]*) t "폴더 이름에 쉼표, 콜론, 따옴표가 있으면 연결할 수 없습니다: $1" "Folder names with commas, colons or quotes can't be connected: $1"; return ;;
   esac
+  # SSH 키, 클라우드 로그인 정보처럼 Claude에 보이면 안 되는 것이 든 폴더
+  if [[ $1/ =~ /\.(ssh|gnupg|aws|azure|kube|docker|password-store)/ ]]; then
+    t "비밀 키가 든 폴더는 연결할 수 없습니다: $1" "Folders that hold private keys can't be connected: $1"; return
+  fi
+  local uid home
+  while IFS=: read -r _ _ uid _ _ home _; do
+    [[ $home == /?* ]] || continue
+    if [[ $1 == "$home"/.* || $1 == "$home"/snap || $1 == "$home"/snap/* ]]; then
+      t "홈 폴더의 숨은 폴더와 snap은 연결할 수 없습니다 (로그인 정보와 키 보호): $1" "Hidden folders and snap in a home folder can't be connected (they hold logins and keys): $1"; return
+    fi
+    if [[ $home == "$1"/* ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ]; then
+      t "사용자의 홈 폴더가 들어 있어 연결할 수 없습니다: $1" "This folder contains a user's home folder, so it can't be connected: $1"; return
+    fi
+  done < <(getent passwd)
   if grep -qxF -- "$1" <<<"$(getent passwd | cut -d: -f6)"; then
     t "홈 폴더 전체는 연결할 수 없습니다 (SSH 키 같은 개인 파일 보호). 그 안의 프로젝트 폴더를 지정하세요: $1" "A whole home folder can't be connected (it holds private files such as SSH keys). Choose a project folder inside it: $1"
   fi
@@ -921,7 +935,14 @@ cmd_run() {
   # 이름을 정하지 않으면 업데이트할 때마다 바뀌어 카카오톡 같은 앱이 다른 PC로 여길 수 있다.
   args=(--rm --name "$NAME" --hostname "$NAME" --shm-size 2g --security-opt seccomp=unconfined
     --env-file "$CONF" -e "PORT=$port" -e "LOG_LANG=$UI" -v "$NAME:/data"
-    -p "$port:$port/tcp" -p "$port:$port/udp")
+  )
+  case "$(get TRUST_PROXY false | tr "[:upper:]" "[:lower:]")" in
+    false | off | no | 0) args+=(-p "$port:$port/tcp" -p "$port:$port/udp") ;;
+    *)
+      # IPv6로 온 접속은 Docker가 주소를 바꿔 이 서버의 프록시와 구분되지 않는다. 밖에서는 IPv4로만 받는다.
+      args+=(-e "HOST_IPS=$(hostname -I 2>/dev/null)" -p "0.0.0.0:$port:$port/tcp" -p "0.0.0.0:$port:$port/udp")
+      if grep -q '^00000000000000000000000000000001 ' /proc/net/if_inet6 2>/dev/null; then args+=(-p "[::1]:$port:$port/tcp"); fi ;;
+  esac
   if [ "$(get GPU auto)" != off ] && compgen -G '/dev/dri/renderD*' >/dev/null; then
     args+=(--device /dev/dri)
   fi

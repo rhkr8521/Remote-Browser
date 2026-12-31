@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -744,7 +745,7 @@ func TestTwoStepLogin(t *testing.T) {
 
 	// 주소를 바꿔 가며 번호를 맞혀 보면 계정의 2단계 인증이 잠긴다.
 	a.fails = map[string]*failure{}
-	a.cfg.TrustProxy = true
+	a.cfg.TrustProxy, a.cfg.Proxies = true, []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
 	from := func(ip int, code string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/api/login", strings.NewReader(body("admin", "secret", code)))
 		r.Header.Set("Content-Type", "application/json")
@@ -1079,6 +1080,102 @@ func TestScreenDPI(t *testing.T) {
 	for in, want := range map[float64]int64{0: 96, 1: 96, 1.1: 96, 1.25: 120, 1.5: 144, 2: 192, 3: 192, -1: 96, math.NaN(): 96, math.Inf(1): 192} {
 		if got := screenDPI(in); got != want {
 			t.Errorf("screenDPI(%v) = %d, 기대 %d", in, got, want)
+		}
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	a := testAuth()
+	a.cfg.Proxies, _, _ = parseProxies("172.17.0.1,10.1.0.0/16", nil)
+	ask := func(from string, lines ...string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = from
+		for _, l := range lines {
+			r.Header.Add("X-Forwarded-For", l)
+		}
+		return a.clientIP(r)
+	}
+	if got := ask("172.17.0.1:5", "1.1.1.1"); got != "172.17.0.1" {
+		t.Errorf("TRUST_PROXY가 꺼졌는데 믿음: %s", got)
+	}
+	a.cfg.TrustProxy = true
+	for _, c := range []struct {
+		from  string
+		lines []string
+		want  string
+	}{
+		{"172.17.0.1:5", []string{"9.9.9.9, 1.1.1.1"}, "1.1.1.1"},
+		{"172.17.0.1:5", []string{"9.9.9.9", "1.1.1.1"}, "1.1.1.1"}, // 프록시가 줄을 따로 붙인다
+		{"[::ffff:172.17.0.1]:5", []string{"1.1.1.1"}, "1.1.1.1"},
+		{"10.1.2.3:5", []string{"1.1.1.1"}, "1.1.1.1"},
+		{"192.168.0.7:5", []string{"1.1.1.1"}, "192.168.0.7"}, // 프록시를 거치지 않은 접속
+		{"127.0.0.1:5", []string{"1.1.1.1"}, "127.0.0.1"},     // 컨테이너 안의 앱
+		{"172.17.0.1:5", []string{"junk"}, "172.17.0.1"},
+		{"172.17.0.1:5", nil, "172.17.0.1"},
+	} {
+		if got := ask(c.from, c.lines...); got != c.want {
+			t.Errorf("%s %q: %s, 기대 %s", c.from, c.lines, got, c.want)
+		}
+	}
+}
+
+func TestParseProxies(t *testing.T) {
+	local := func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("172.17.0.1")} }
+	for in, want := range map[string]string{"": "[]", "false": "[]", "true": "[172.17.0.1/32]", "true, 10.0.0.5": "[172.17.0.1/32 10.0.0.5/32]", "10.0.0.9/8": "[10.0.0.0/8]"} {
+		if got, on, ok := parseProxies(in, local); !ok || on != (want != "[]") || fmt.Sprint(got) != want {
+			t.Errorf("%q: %v %v %v", in, got, on, ok)
+		}
+	}
+	if _, _, ok := parseProxies("proxy.example", local); ok {
+		t.Error("잘못된 값을 받음")
+	}
+	dev, gw := defaultGateway("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\neth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\neth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\n")
+	if dev != "eth0" || gw.String() != "172.17.0.1" {
+		t.Errorf("%s %s", dev, gw)
+	}
+}
+
+// 계정 하나를 가진 사람이 자기 계정으로 로그인해 가며 다른 계정을 끝없이 맞혀 볼 수 없어야 한다.
+func TestLoginKeepsOtherFailures(t *testing.T) {
+	cfg := &Config{Auth: true, Password: "secret"}
+	u, _ := newUsers(cfg, filepath.Join(t.TempDir(), "users.json"))
+	u.add("kim", "password1")
+	a := newAuth(cfg, u)
+	try := func(user, pass string, want int) {
+		t.Helper()
+		if w := post(a, body(user, pass, ""), "application/json"); w.Code != want {
+			t.Fatalf("%s/%s: %d, 기대 %d", user, pass, w.Code, want)
+		}
+	}
+	try("kim", "x", 401)
+	try("kim", "password1", 200) // 자기가 틀린 것은 지운다
+	if len(a.fails) != 0 {
+		t.Fatal("자기 실패가 남음")
+	}
+	for range maxFails - 2 {
+		try("", "x", 401)
+	}
+	try("nobody", "x", 401)
+	try("kim", "password1", 200)
+	try("", "x", 403)
+	try("kim", "password1", 403)
+}
+
+// 걸린 시간으로 어떤 아이디가 있는지 알 수 없어야 한다.
+func TestLoginTiming(t *testing.T) {
+	cfg := &Config{Auth: true, Password: "secret"}
+	u, _ := newUsers(cfg, filepath.Join(t.TempDir(), "users.json"))
+	u.add("kim", "password1")
+	took := func(name string) time.Duration {
+		start := time.Now()
+		u.check(name, "x")
+		return time.Since(start)
+	}
+	took("kim")
+	base := took("nobody")
+	for _, name := range []string{"admin", "kim"} {
+		if d := took(name); d < base/4 {
+			t.Errorf("%s가 너무 빠름: %v (없는 아이디 %v)", name, d, base)
 		}
 	}
 }

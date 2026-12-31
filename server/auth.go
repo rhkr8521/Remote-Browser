@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,6 +32,7 @@ type Auth struct {
 	failFile string             // 비어 있으면 저장하지 않는다
 	onEnd    func(token string) // 세션이 끝났다
 	warn     sync.Once
+	strange  sync.Once // 믿지 않는 프록시를 한 번만 알린다
 }
 
 func newAuth(cfg *Config, users *Users) *Auth {
@@ -69,18 +69,6 @@ func (a *Auth) who(r *http.Request) (uid int, ok bool) {
 	defer a.mu.Unlock()
 	s, found := a.sessions[a.token(r)]
 	return s.uid, found && time.Now().Before(s.exp)
-}
-
-func (a *Auth) clientIP(r *http.Request) string {
-	if a.cfg.TrustProxy {
-		// 앞쪽 값은 사용자가 위조할 수 있으므로 프록시가 붙인 마지막 값을 쓴다.
-		parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-		if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
-			return ip.String()
-		}
-	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
 }
 
 func equal(a, b string) bool {
@@ -160,13 +148,13 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 			return
 		case !a.users.useCode(acc.UID, acc.TOTP, in.Code):
 			good, reason = false, "otp-wrong"
-			if a.fail(otp, maxCodeFails) == 0 {
+			if a.fail(otp, maxCodeFails, acc.UID) == 0 {
 				log.Printf(tr("차단 (%s) 풀려면: remote-browser unblock %s", "Blocked (%s) To unblock: remote-browser unblock %s"), otp, otp)
 			}
 		}
 	}
 	if !good {
-		left := a.fail(key, maxFails)
+		left := a.fail(key, maxFails, acc.UID)
 		a.mu.Unlock()
 		if reason == "wrong" {
 			log.Printf(tr("로그인 실패 (%s, %d/%d회)", "Login failed (%s, %d/%d)"), ip, maxFails-left, maxFails)
@@ -181,11 +169,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		reply(w, 401, map[string]any{"error": reason, "left": left})
 		return
 	}
-	if a.fails[key] != nil || a.fails[otp] != nil {
-		delete(a.fails, key)
-		delete(a.fails, otp)
-		a.save()
-	}
+	a.forgive(key, otp, acc.UID)
 	b := make([]byte, 32)
 	rand.Read(b)
 	tok := hex.EncodeToString(b)

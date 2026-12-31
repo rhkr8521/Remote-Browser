@@ -127,18 +127,22 @@ func (u *Users) many() bool {
 // check는 아이디와 비밀번호를 확인한다. 없는 아이디도 같은 시간이 걸리게 해 있는지 알 수 없게 한다.
 func (u *Users) check(name, password string) (account, bool) {
 	a, found := u.get(name)
-	if found && a.UID == ownerUID {
-		return a, equal(password, u.cfg.Password)
+	owner := found && a.UID == ownerUID
+	if !u.many() {
+		return a, owner && equal(password, u.cfg.Password)
 	}
-	if !found && !u.many() {
-		return a, false
-	}
+	// 기본 계정이든 없는 아이디든 같은 계산을 해서, 걸린 시간으로 어떤 아이디가 있는지 알 수 없게 한다.
 	u.hashing <- struct{}{}
 	defer func() { <-u.hashing }()
-	if !found {
-		a.Hash = dummyHash
+	hash := a.Hash
+	if !found || owner {
+		hash = dummyHash
 	}
-	return a, checkHash(a.Hash, password) && found
+	good := checkHash(hash, password)
+	if owner {
+		return a, equal(password, u.cfg.Password)
+	}
+	return a, good && found
 }
 
 var nameOK = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)

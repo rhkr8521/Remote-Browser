@@ -28,7 +28,9 @@ jobs:
     env:
       TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Image name (registries only accept lower case)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - name: Build
@@ -123,7 +125,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build package and signed repository
         env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
@@ -140,11 +144,11 @@ jobs:
           packaging/build-repo.sh debs site "$key"
           cp packaging/site/index.html server/web/icon.svg site/
           rm -rf "$GNUPGHOME"
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -201,6 +205,38 @@ jobs:
           sudo remote-browser 2fa off ci
           echo y | sudo remote-browser user remove ci
           test "$(user ci ci-second-only)" = 401 || { echo "::error::지운 계정으로 로그인됨"; exit 1; }
+          # 다른 계정으로 로그인해 실패 횟수를 지울 수 없어야 한다
+          printf 'ci-second-only\nci-second-only\n' | sudo remote-browser user add guest
+          for i in 1 2 3; do login wrong; done # 위에서 지운 계정으로 한 번 틀렸다
+          test "$(user guest ci-second-only)" = 200 || { echo "::error::guest로 로그인되지 않음"; exit 1; }
+          login wrong
+          test "$(login ci-test-only)" = 403 || { echo "::error::다른 계정의 로그인으로 실패 횟수가 지워짐"; exit 1; }
+          sudo remote-browser unblock all
+          # 프록시를 켰을 때, 내부망 PC(veth)가 지어낸 X-Forwarded-For는 무시하고 이 서버의 프록시가 보낸 것만 믿어야 한다
+          sudo sed -i 's/^TRUST_PROXY=.*/TRUST_PROXY=true/' /etc/remote-browser/config.env
+          sudo systemctl restart remote-browser
+          sleep 3
+          for i in $(seq 60); do curl -fs localhost:8080/healthz && break; sleep 1; done
+          sudo ip netns add lan
+          sudo ip link add rbt0 type veth peer name rbt1
+          sudo ip link set rbt1 netns lan
+          sudo ip addr add 10.99.0.1/24 dev rbt0
+          sudo ip link set rbt0 up
+          sudo ip netns exec lan ip addr add 10.99.0.2/24 dev rbt1
+          sudo ip netns exec lan ip link set rbt1 up
+          via() { # 거치는 길, 주장하는 주소, 비밀번호
+            local at=() to=localhost
+            if [ "$1" = lan ]; then at=(sudo ip netns exec lan) to=10.99.0.1; fi
+            "${at[@]}" curl -s -m 10 -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: $2" -H 'Content-Type: application/json' -d "{\"password\":\"$3\"}" "http://$to:8080/api/login"
+          }
+          for i in 1 2 3 4 5; do via lan "203.0.113.$i" wrong; done
+          test "$(via lan 203.0.113.99 ci-test-only)" = 403 || { echo "::error::주소를 지어내 차단을 피함"; exit 1; }
+          for i in 1 2 3 4 5; do via proxy 198.51.100.7 wrong; done
+          test "$(via proxy 198.51.100.7 ci-test-only)" = 403 || { echo "::error::프록시 뒤의 접속자가 차단되지 않음"; exit 1; }
+          test "$(via proxy 198.51.100.8 ci-test-only)" = 200 || { echo "::error::프록시 뒤의 다른 접속자까지 차단됨"; exit 1; }
+          sudo remote-browser blocked | tee blocked.txt
+          grep -q '10\.99\.0\.2' blocked.txt || { echo "::error::실제 주소가 기록되지 않음"; exit 1; }
+          if grep -q '203\.0\.113' blocked.txt; then echo "::error::지어낸 주소가 차단됨"; exit 1; fi
           # 시스템 언어가 한국어면 한국어, 그 외에는 영어
           LANG=ko_KR.UTF-8 remote-browser help | grep -q '사용법' || { echo "::error::한국어로 나오지 않음"; exit 1; }
           LANG=fr_FR.UTF-8 remote-browser help | grep -q 'Usage' || { echo "::error::영어로 나오지 않음"; exit 1; }

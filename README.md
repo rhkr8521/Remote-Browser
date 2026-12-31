@@ -93,7 +93,7 @@ docker compose -f compose.yml -f compose.gpu.yml up -d
 
 - 포트 하나만 엽니다: `8080` **TCP와 UDP 모두**. UDP가 막혀 있으면 TCP로 자동 전환됩니다.
 - 인터넷에 공개할 때는 반드시 HTTPS를 쓰세요. 같은 포트로 `https://<서버 주소>:8080` 접속이 됩니다. 기본 인증서는 자체 서명이라 경고가 뜨며, 정식 인증서는 `TLS_CERT`, `TLS_KEY`에 파일 경로를 지정하거나 Caddy 같은 프록시를 앞에 둡니다.
-- 프록시를 쓸 때는 `TRUST_PROXY=true`로 하고, 영상용 `8080` 포트(TCP/UDP)는 프록시를 거치지 않고 직접 열어 둡니다. 프록시는 `Host` 헤더를 그대로 넘겨야 합니다.
+- 이 서버에서 실행한 프록시를 쓸 때는 `TRUST_PROXY=true`로, 프록시가 다른 PC나 컨테이너에 있으면 `TRUST_PROXY=192.168.0.10`처럼 그 주소(대역도 가능)로 합니다. 그 밖의 곳에서 보낸 `X-Forwarded-For`는 무시합니다. 영상용 `8080` 포트(TCP/UDP)는 프록시를 거치지 않고 직접 열어 둡니다. 프록시는 `Host` 헤더를 그대로 넘겨야 합니다.
 - Cloudflare Tunnel처럼 웹페이지만 전달하는 터널로는 화면이 나오지 않습니다. 아래처럼 영상 중계를 함께 설정하세요.
 
 ### 포트를 열 수 없을 때: Cloudflare Tunnel + TURN
@@ -166,9 +166,9 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 ## 보안
 
 - 로그인하지 않으면 화면과 입력 모두 서버에서 차단됩니다.
-- **로그인을 5번 틀린 주소(IP)는 직접 풀 때까지 차단됩니다.** 비밀번호가 맞아도 들어올 수 없고, 다시 시작해도 유지됩니다. `sudo remote-browser unblock <주소>`로 풉니다(Compose는 `docker compose exec -u app browser remote-browser unblock <주소>`). 틀린 2단계 인증 번호도 같이 셉니다. 맞게 로그인하거나 24시간 동안 틀리지 않으면 횟수는 처음부터 셉니다.
+- **로그인을 5번 틀린 주소(IP)는 직접 풀 때까지 차단됩니다.** 비밀번호가 맞아도 들어올 수 없고, 다시 시작해도 유지됩니다. `sudo remote-browser unblock <주소>`로 풉니다(Compose는 `docker compose exec -u app browser remote-browser unblock <주소>`). 틀린 2단계 인증 번호도 같이 셉니다. 맞게 로그인하면 그 계정으로 틀린 횟수만 지워지고, 24시간 동안 틀리지 않으면 처음부터 셉니다.
 - 비밀번호를 아는 사람이 여러 주소에서 2단계 인증 번호를 10번 틀리면 그 계정의 로그인이 잠깁니다. `sudo remote-browser blocked`에 `2fa:<아이디>`로 나오고, 같은 `unblock` 명령으로 풉니다.
-- 같은 공유기를 쓰는 사람들은 밖에서 보면 주소가 같아 함께 차단됩니다. Caddy, Nginx, Cloudflare 터널 뒤에서 쓴다면 `TRUST_PROXY=true`로 바꿔야 접속한 사람의 주소를 구분합니다. 서버에 IPv6 주소로 접속하면 Docker가 주소를 바꿔 모두 한 주소로 보일 수 있습니다.
+- 같은 공유기를 쓰는 사람들은 밖에서 보면 주소가 같아 함께 차단됩니다. Caddy, Nginx, Cloudflare 터널 뒤에서 쓴다면 `TRUST_PROXY=true`로 바꿔야 접속한 사람의 주소를 구분합니다. 서버에 IPv6 주소로 접속하면 Docker가 주소를 바꿔 모두 한 주소로 보일 수 있습니다. 그래서 apt로 설치하고 `TRUST_PROXY`를 켜면 밖에서는 IPv4로만 직접 접속할 수 있습니다. Compose에서 `TRUST_PROXY`를 켤 때는 `ports`를 `0.0.0.0:8080:8080`처럼 IPv4로 한정하세요.
 - 모든 로그는 서버의 `/var/log/remote-browser/`에 날짜와 함께 남습니다. 달마다 나누어 12개월분을 보관합니다. 비밀번호와 방문한 사이트는 기록하지 않습니다. Compose로 설치했다면 `docker compose logs`로 봅니다.
 - 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. `sudo remote-browser lan off`로 막을 수 있습니다. 그러면 공유기, NAS, 다른 PC, 이 서버와 다른 컨테이너에 접속할 수 없고 인터넷만 됩니다. DNS 서버에는 이름을 묻는 것만 허용합니다. 공유기 관리 화면이 공인 IP로도 열린다면 공유기에서 따로 막아야 합니다. 이 기능은 apt로 설치했을 때만 쓸 수 있습니다.
 - **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome이나 다른 앱과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. Claude가 카카오톡 대화를 읽을 수도 없습니다. 하지만 연결한 폴더에는 접근할 수 있고, 내부망도 `lan off`로 막지 않으면 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요(Apps에 Chrome만 남습니다). `AUTH=false`면 자동으로 꺼집니다.

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,6 +31,7 @@ type Config struct {
 	TLSCert      string
 	TLSKey       string
 	TrustProxy   bool
+	Proxies      []netip.Prefix // X-Forwarded-For를 믿을 프록시
 	ChromeFlags  []string
 	ChromeGPU    bool
 	Apps         bool
@@ -85,11 +87,15 @@ func loadConfig(gate bool) *Config {
 		ForceHTTPS:   envBool("FORCE_HTTPS", false),
 		TLSCert:      env("TLS_CERT", ""),
 		TLSKey:       env("TLS_KEY", ""),
-		TrustProxy:   envBool("TRUST_PROXY", false),
 		ChromeFlags:  strings.Fields(env("CHROME_FLAGS", "")),
 		ChromeGPU:    envBool("CHROME_GPU", false),
 		Apps:         envBool("APPS", true),
 	}
+	proxies, on, ok := parseProxies(env("TRUST_PROXY", ""), hostAddrs)
+	if !ok {
+		log.Fatalf(tr("TRUST_PROXY=%q 값이 잘못되었습니다 (true, false 또는 프록시 주소)", "TRUST_PROXY=%q is not valid (use true, false or the proxy's address)"), env("TRUST_PROXY", ""))
+	}
+	c.Proxies, c.TrustProxy = proxies, on
 	for _, ip := range strings.Split(env("PUBLIC_IP", ""), ",") {
 		if ip = strings.TrimSpace(ip); ip != "" {
 			c.PublicIPs = append(c.PublicIPs, ip)

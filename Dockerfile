@@ -1,4 +1,4 @@
-FROM golang:1.26-trixie AS build
+FROM golang:1.26-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libyuv-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # 원격 입력창 안에서 한글을 조합해 보여 주는 GTK 입력기
@@ -17,7 +17,7 @@ COPY server/ ./
 RUN go vet ./... && go test ./... && go build -trimpath -ldflags="-s -w" -o /remote-browser .
 
 # 카카오톡이 이모지를 그릴 수 있게 한글 글꼴에 이모지를 합친다 (x64만)
-FROM debian:trixie-slim AS fonts
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS fonts
 COPY docker/emoji-font.py /
 RUN set -e; mkdir /fonts; if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       apt-get update; apt-get install -y --no-install-recommends ca-certificates curl python3-fonttools fonts-noto-cjk; \
@@ -27,7 +27,7 @@ RUN set -e; mkdir /fonts; if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       echo "500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b  /fonts/OFL.txt" | sha256sum -c; \
       python3 -I /emoji-font.py /emoji.ttf /fonts; chmod 644 /fonts/*; fi
 
-FROM debian:trixie-slim AS base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
 # Chrome은 이미지에 넣지 않는다. 필요한 라이브러리만 남기고, 본체는 첫 실행 때 받는다.
 # Intel GPU는 세대에 따라 인코딩에 non-free 드라이버나 i965가 필요하다.
 RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; apt-get update; \
