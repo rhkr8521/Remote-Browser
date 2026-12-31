@@ -125,6 +125,15 @@ function notice(t) { $('notice').textContent = t || ''; }
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 const viewSize = () => ({ w: Math.round(screenEl.clientWidth), h: Math.round(screenEl.clientHeight) });
 
+// 서버가 업데이트됐으면 열려 있던 옛 화면을 새로 받는다. 같은 버전으로는 한 번만 시도한다.
+const version = new URL(document.currentScript.src).searchParams.get('v');
+function outdated(st) {
+  if (!version || !st.v || st.v === version || sessionStorage.reloaded === st.v) return false;
+  sessionStorage.reloaded = st.v;
+  location.reload();
+  return true;
+}
+
 function connect() {
   clearTimeout(retryTimer);
   const s = ws = new WebSocket(location.href.replace(/^http/, 'ws').replace(/[?#].*$/, '').replace(/[^/]*$/, 'ws'));
@@ -136,6 +145,7 @@ function connect() {
     notice(T.retry);
     try {
       const st = await (await fetch('api/status')).json();
+      if (outdated(st)) return;
       if (!st.ok) return boot(); // 세션이 만료되면 로그인 화면으로
     } catch { /* 서버가 아직 꺼져 있음 */ }
     retryTimer = setTimeout(connect, Math.min(500 * 2 ** retry++, 5000));

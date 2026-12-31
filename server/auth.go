@@ -97,7 +97,8 @@ func reply(w http.ResponseWriter, code int, v any) {
 
 func (a *Auth) status(w http.ResponseWriter, r *http.Request) {
 	_, ok := a.who(r)
-	reply(w, 200, map[string]any{"auth": a.cfg.Auth, "ok": ok, "user": a.cfg.Username != "" || a.users.many()})
+	_, version := webPage()
+	reply(w, 200, map[string]any{"auth": a.cfg.Auth, "ok": ok, "user": a.cfg.Username != "" || a.users.many(), "v": version})
 }
 
 // isBlocked는 a.mu를 잡고 부른다.

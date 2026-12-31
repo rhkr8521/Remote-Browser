@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -892,5 +894,40 @@ func TestAccountsNeedLogin(t *testing.T) {
 	g.adminRoutes().ServeHTTP(rec, httptest.NewRequest("POST", "/user/add?name=kim", strings.NewReader("long-password")))
 	if rec.Code != 409 || users.many() {
 		t.Fatalf("로그인이 꺼졌는데 계정이 추가됨: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// 업데이트한 뒤 캐시에 남은 옛 app.js가 새 index.html과 섞이면 화면이 나오지 않는다.
+func TestWebFilesDoNotMix(t *testing.T) {
+	h := testGate(testAuth()).routes()
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	w := get("/")
+	_, version := webPage()
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("첫 화면: %d %v", w.Code, w.Header())
+	}
+	for _, f := range []string{"app.js", "style.css"} {
+		if !strings.Contains(w.Body.String(), `"`+f+"?v="+version+`"`) {
+			t.Errorf("%s 주소에 버전이 없음", f)
+		}
+		want, _ := webFiles.ReadFile("web/" + f)
+		if got := get("/" + f + "?v=" + version); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), want) || got.Header().Get("CDN-Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %v", f, got.Code, got.Header())
+		}
+	}
+}
+
+// 화면 코드가 찾는 요소가 index.html에 모두 있어야 한다. 하나라도 없으면 거기서 멈춘다.
+func TestWebElementsExist(t *testing.T) {
+	js, _ := webFiles.ReadFile("web/app.js")
+	page, _ := webPage()
+	for _, m := range regexp.MustCompile(`\$\('([a-z0-9-]+)'\)`).FindAllSubmatch(js, -1) {
+		if !bytes.Contains(page, []byte(`id="`+string(m[1])+`"`)) {
+			t.Errorf("index.html에 %s가 없음", m[1])
+		}
 	}
 }

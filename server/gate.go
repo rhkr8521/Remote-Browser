@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -154,10 +155,34 @@ type quiet struct{}
 
 func (quiet) Write(b []byte) (int, error) { return len(b), nil }
 
+// webPage는 첫 화면과 화면 파일의 버전을 돌려준다. 내용이 바뀌면 파일 주소도 바뀌게 해서,
+// 업데이트한 뒤 어딘가에 남아 있던 옛 파일이 새 화면과 섞이지 않게 한다.
+var webPage = sync.OnceValues(func() (page []byte, version string) {
+	page, err := webFiles.ReadFile("web/index.html")
+	must(err)
+	sum := sha256.New()
+	for _, f := range []string{"app.js", "style.css"} {
+		b, err := webFiles.ReadFile("web/" + f)
+		must(err)
+		sum.Write(b)
+	}
+	version = hex.EncodeToString(sum.Sum(nil))[:12]
+	for _, f := range []string{"app.js", "style.css"} {
+		page = bytes.Replace(page, []byte(`"`+f+`"`), []byte(`"`+f+"?v="+version+`"`), 1)
+	}
+	return page, version
+})
+
 func (g *Gate) routes() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFiles, "web")
+	page, _ := webPage()
 	mux.Handle("GET /", http.FileServerFS(static))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(page)
+	})
 	mux.HandleFunc("GET /healthz", g.healthz)
 	mux.HandleFunc("GET /api/status", g.auth.status)
 	mux.HandleFunc("POST /api/login", g.auth.login)
@@ -176,6 +201,7 @@ func (g *Gate) routes() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
+		h.Set("CDN-Cache-Control", "no-store") // Cloudflare 같은 중간 서버가 옛 파일을 남겨 두지 않게 한다
 		mux.ServeHTTP(w, r)
 	})
 }
