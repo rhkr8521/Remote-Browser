@@ -3,7 +3,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgstreamer1.0
 WORKDIR /src
 # 원격 입력창 안에서 한글을 조합해 보여 주는 GTK 입력기
 RUN apt-get update && apt-get install -y --no-install-recommends libgtk-3-dev && rm -rf /var/lib/apt/lists/*
-COPY ime/im-rb.c /ime/
+COPY ime/im-rb.c ime/rb-shm.c /ime/
+RUN gcc -O2 -Wall -shared -fPIC -o /rb-shm.so /ime/rb-shm.c
 # 카카오톡이 한국어로 나오려면 한국어 로캘이 필요하다
 RUN apt-get update && apt-get install -y --no-install-recommends locales && rm -rf /var/lib/apt/lists/* && localedef -i ko_KR -f UTF-8 /ko_KR.utf8
 RUN gcc -O2 -Wall -Wno-unused-parameter -shared -fPIC -o /im-rb.so /ime/im-rb.c $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0)
@@ -51,7 +52,7 @@ RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/so
     rm -rf /opt/google /tmp/chrome.deb /var/lib/apt/lists/* /etc/apt/sources.list.d/google-chrome*; \
     mkdir -p /opt
 FROM base
-# app은 문지기(로그인), dev는 Claude, kakao는 카카오톡을 실행한다. Chrome은 계정마다 64001번(64002번은 빼고)부터 쓴다.
+# app은 문지기(로그인), dev는 Claude, kakao는 카카오톡을 실행한다. Chrome은 계정마다 64001번(64002번은 빼고)부터, 화면을 맡는 프로그램은 거기서 1000을 뺀 번호를 쓴다.
 # Wine은 카카오톡을 처음 켤 때 kakao의 폴더에 받는다. 정해진 자리에서만 돌아서 그곳을 가리키게 한다.
 RUN set -e; groupadd -g 64000 app; useradd -m -u 64000 -g app app; \
     groupadd -g 1000 dev; useradd -M -d /data/dev -s /bin/bash -u 1000 -g dev dev; \
@@ -73,7 +74,7 @@ COPY docker/wine-slim.py docker/wine-emoji.py /usr/local/lib/remote-browser/
 COPY docker/xdg-open.sh /usr/local/bin/xdg-open
 COPY docker/entrypoint.sh /entrypoint.sh
 COPY --from=build /ko_KR.utf8 /usr/lib/locale/ko_KR.utf8
-COPY --from=build /im-rb.so /wine/ /usr/lib/remote-browser/
+COPY --from=build /im-rb.so /rb-shm.so /wine/ /usr/lib/remote-browser/
 COPY --from=fonts /fonts /usr/lib/remote-browser/fonts
 COPY --from=build /remote-browser /usr/local/bin/remote-browser
 

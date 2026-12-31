@@ -343,14 +343,15 @@ func (s *Server) monitor() {
 			continue
 		}
 		if seen%10 == 0 {
-			p, a := "", findApp(s.screen.Load().id) // 앱은 다른 사용자로 돌아 앱 쪽에 물어본다
+			p, a := "", findApp(s.screen.Load().id) // Chrome과 앱은 다른 사용자로 돌아 그쪽에 물어본다
+			gpu, note = false, ""
 			if a == nil {
-				p = drawProcess("chrome/chrome")
+				now := s.desktop.chromeDraw()
+				p, gpu = now.Proc, now.GPU
 			}
 			if p != proc {
 				proc, ticks = p, map[string]int{}
 			}
-			gpu, note = usesGPU(proc), ""
 			if a != nil {
 				how, _ := a.ask("GET", "/drawing", "")
 				if gpu = how == "gpu"; how == "failed" || how == "ready" {

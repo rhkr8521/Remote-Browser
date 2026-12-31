@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,32 +17,23 @@ import (
 
 const maxW, maxH, minW = 3840, 2160, 500
 
-// Desktop은 가상 화면, 소리, 창 관리자, Chrome을 띄우고 죽으면 되살린다.
+// Desktop은 가상 화면, 소리, 창 관리자를 띄우고 죽으면 되살린다. Chrome은 다른 사용자가 띄운다(chrome.go).
 type Desktop struct {
 	cfg      *Config
 	mu       sync.Mutex
 	procs    map[string]*exec.Cmd
 	stopping bool
 	screen   *Screen
-	node     string // Chrome이 그릴 때 쓰는 GPU 장치. 비어 있으면 CPU로 그린다
-	gpuNote  string // GPU로 그리지 못하는 이유
 
-	closed  bool          // 사용자가 Chrome 창을 모두 닫아 끝났다
-	restart bool          // 설정을 바꾸려고 일부러 끝내는 중이다
-	link    string        // 다음에 켤 때 열 주소
-	reopen  chan struct{} // 닫힌 Chrome을 다시 켜라는 신호
+	uid       int         // 계정 번호. Chrome을 실행하는 사용자이기도 하다
+	chrome    *chromeLink // Chrome을 켜고 끄는 쪽
+	chromeSet chromeSetup
 }
 
 func (d *Desktop) keep(sc *Screen, name string, args ...string) {
-	d.keepFunc(sc, name, func() []string { return args })
-}
-
-// keepFunc은 다시 시작할 때마다 명령을 새로 만든다.
-func (d *Desktop) keepFunc(sc *Screen, name string, command func() []string) {
 	go func() {
 		for {
 			start := time.Now()
-			args := command()
 			cmd := sc.cmd(args[0], args[1:]...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if os.Getenv("DEBUG") != "" {
@@ -67,9 +56,6 @@ func (d *Desktop) keepFunc(sc *Screen, name string, command func() []string) {
 			d.mu.Unlock()
 			if stop {
 				return
-			}
-			if name == "Chrome" && d.waitReopen(err, time.Since(start)) {
-				continue
 			}
 			log.Printf(tr("%s 종료됨 (%v), 다시 시작합니다", "%s exited (%v), restarting"), name, err)
 			if name == screenProc || strings.HasPrefix(name, appScreenProc) {
@@ -136,8 +122,8 @@ func works(sc *Screen, server []string) bool {
 }
 
 // writeXauth는 가상 화면에 붙을 때 필요한 키를 만든다. 서버는 모든 화면의 키를 갖고,
-// 앱은 자기 화면의 키만 받으므로 Chrome 화면을 보거나 키를 입력할 수 없다.
-func writeXauth(apps bool) error {
+// Chrome과 앱은 자기 화면의 키만 받으므로 서로의 화면을 보거나 키를 입력할 수 없다.
+func writeXauth(uid int, apps bool) error {
 	host, err := os.Hostname()
 	if err != nil {
 		return err
@@ -152,6 +138,9 @@ func writeXauth(apps bool) error {
 		return b
 	}
 	all := entry(strings.TrimPrefix(os.Getenv("DISPLAY"), ":"))
+	if err := os.WriteFile(filepath.Join(shareDir(uid), "Xauthority"), all, 0o640); err != nil {
+		return err
+	}
 	path := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "Xauthority")
 	os.Setenv("XAUTHORITY", path)
 	if apps {
@@ -166,27 +155,28 @@ func writeXauth(apps bool) error {
 	return os.WriteFile(path, all, 0o600)
 }
 
-func startDesktop(cfg *Config, fps int) (*Desktop, error) {
-	sc := &Screen{id: "chrome", display: os.Getenv("DISPLAY"), output: "screen", imeSocket: filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "im.sock")}
-	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}, screen: sc, reopen: make(chan struct{}, 1)}
+func startDesktop(cfg *Config, uid, fps int) (*Desktop, error) {
+	sc := &Screen{id: "chrome", display: os.Getenv("DISPLAY"), output: "screen", imeSocket: filepath.Join(shareDir(uid), "im.sock")}
+	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}, screen: sc, uid: uid, chrome: newChromeLink(uid)}
 	sc.clean()
-	if err := writeXauth(cfg.Apps); err != nil {
+	if err := writeXauth(uid, cfg.Apps); err != nil {
 		return nil, fmt.Errorf(tr("화면 접근 키를 만들 수 없습니다: %w", "could not create the display access key: %w"), err)
 	}
+	set := &d.chromeSet
 	server := xvfb(sc.display, os.Getenv("XAUTHORITY"))
 	if cfg.ChromeGPU {
-		if d.node = renderNode(); d.node == "" {
-			d.gpuNote = "nodevice"
+		if set.Node = renderNode(); set.Node == "" {
+			set.Note = "nodevice"
 			log.Print(tr("Chrome 그리기에 쓸 수 있는 Intel/AMD GPU가 없어 CPU로 그립니다", "No Intel/AMD GPU can draw Chrome, using the CPU"))
-		} else if gpu := gpuScreen(sc.display, d.node); works(sc, gpu) {
+		} else if gpu := gpuScreen(sc.display, set.Node); works(sc, gpu) {
 			server, sc.output = gpu, "VNC-0"
 		} else {
-			d.node, d.gpuNote = "", "failed"
+			set.Node, set.Note = "", "failed"
 			log.Print(tr("GPU 가상 화면을 시작할 수 없어 CPU로 그립니다", "Could not start the GPU display, drawing with the CPU"))
 		}
 	}
 	if !cfg.ChromeGPU && renderNode() != "" {
-		d.gpuNote = "off"
+		set.Note = "off"
 	}
 	d.keep(sc, screenProc, server...)
 	if !sc.ready(100) {
@@ -194,8 +184,11 @@ func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 	}
 	sc.setup(1920, 1080, fps)
 
-	d.keep(sc, "PulseAudio", "pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--log-level=error",
-		"-L", "module-native-protocol-unix", "-L", "module-null-sink sink_name=out rate=48000 channels=2", "-L", "module-always-sink")
+	// 소켓이 든 폴더에는 이 계정의 Chrome만 들어올 수 있다. 붙은 프로그램이 모듈을 불러와 이 사용자의 권한을 쓰지는 못하게 한다.
+	sound := filepath.Join(shareDir(uid), "pulse.sock")
+	os.Setenv("PULSE_SERVER", "unix:"+sound)
+	d.keep(sc, "PulseAudio", "pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--log-level=error", "--disallow-module-loading=yes",
+		"-L", "module-native-protocol-unix auth-anonymous=1 socket="+sound, "-L", "module-null-sink sink_name=out rate=48000 channels=2", "-L", "module-always-sink")
 	d.keep(sc, "openbox", "openbox", "--config-file", "/etc/remote-browser/openbox.xml")
 	return d, nil
 }
@@ -207,8 +200,9 @@ func (d *Desktop) startAppScreen(a *appDef, w, h int, onHidden func()) (*Screen,
 	if d.pid(server) == 0 {
 		sc.clean()
 		run := xvfb(a.display, os.Getenv("XAUTHORITY"))
+		d.chromeDraw()
 		d.mu.Lock()
-		node := d.node // Chrome도 GPU로 그리지 못했으면 비어 있다
+		node := d.chromeSet.Node // Chrome도 GPU로 그리지 못했으면 비어 있다
 		d.mu.Unlock()
 		if node != "" {
 			if gpu := gpuScreen(a.display, node); works(sc, gpu) {
@@ -230,45 +224,6 @@ func (d *Desktop) startAppScreen(a *appDef, w, h int, onHidden func()) (*Screen,
 		}
 	}
 	return sc, nil
-}
-
-func (d *Desktop) profile() string { return filepath.Join(d.cfg.DataDir, "profile") }
-
-func (d *Desktop) startChrome() {
-	profile := d.profile()
-	// 컨테이너를 새로 만들면 호스트 이름이 바뀌어 이전 잠금 파일이 실행을 막는다.
-	for _, f := range []string{"SingletonLock", "SingletonSocket", "SingletonCookie"} {
-		os.Remove(filepath.Join(profile, f))
-	}
-	showWindowButtons(profile)
-	os.Setenv("LANGUAGE", d.cfg.Lang)
-	if os.Getenv("LANG") == "" { // 없으면 한글 파일 이름을 저장하거나 읽지 못한다
-		os.Setenv("LANG", "C.UTF-8")
-	}
-	args := []string{"google-chrome-stable", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
-		"--start-maximized", "--hide-crash-restore-bubble", "--password-store=basic", "--lang=" + d.cfg.Lang}
-	if exec.Command("unshare", "-U", "true").Run() != nil {
-		log.Print(tr("경고: Chrome 보안 샌드박스를 켤 수 없습니다. --security-opt seccomp=unconfined 옵션으로 실행하세요.", "Warning: the Chrome security sandbox cannot be enabled. Run with --security-opt seccomp=unconfined."))
-		args = append(args, "--no-sandbox", "--test-type")
-	}
-	var fs syscall.Statfs_t
-	if syscall.Statfs("/dev/shm", &fs) == nil && uint64(fs.Blocks)*uint64(fs.Bsize) < 512<<20 {
-		args = append(args, "--disable-dev-shm-usage")
-	}
-	d.keepFunc(d.screen, "Chrome", func() []string {
-		all := slices.Clone(args)
-		d.mu.Lock()
-		if d.node != "" {
-			all = append(all, gpuFlags(d.node)...)
-		}
-		link := cmp.Or(d.link, d.cfg.StartURL)
-		d.link = ""
-		d.mu.Unlock()
-		return append(append(all, d.cfg.ChromeFlags...), link)
-	})
-	if d.node != "" {
-		go d.checkGPU()
-	}
 }
 
 // showWindowButtons는 Chrome 창에 최소화·크기 조절·닫기 단추를 보이게 한다. 예전 버전은
@@ -296,89 +251,6 @@ func showWindowButtons(profile string) {
 	os.MkdirAll(filepath.Dir(file), 0o700)
 	if os.WriteFile(file+".new", b, 0o600) == nil && os.Rename(file+".new", file) == nil {
 		os.WriteFile(done, nil, 0o600)
-	}
-}
-
-// waitReopen은 사용자가 Chrome을 닫았으면 다시 열 때까지 기다린다. 비정상 종료면 바로 false를 돌려준다.
-func (d *Desktop) waitReopen(err error, ran time.Duration) bool {
-	d.mu.Lock()
-	if d.restart {
-		d.restart = false
-		d.mu.Unlock()
-		return true
-	}
-	if err != nil || ran < 3*time.Second {
-		d.mu.Unlock()
-		return false
-	}
-	d.closed = true
-	d.mu.Unlock()
-	log.Print(tr("Chrome을 닫았습니다. 메뉴에서 다시 열 수 있습니다.", "Chrome was closed. It can be opened again from the menu."))
-	<-d.reopen
-	return true
-}
-
-// openChrome은 닫힌 Chrome을 다시 켜거나 최소화한 창을 되돌린다. link가 있으면 새 탭으로 연다.
-func (d *Desktop) openChrome(link string) {
-	if d.start(link) {
-		return
-	}
-	if link != "" {
-		d.newWindow(link)
-	}
-	if d.screen.restoreWindows() > 0 || link != "" {
-		return
-	}
-	// 창은 닫혔는데 아직 끝나는 중이거나, 확장 프로그램 때문에 창 없이 남아 있다.
-	for range 30 {
-		time.Sleep(100 * time.Millisecond)
-		if d.start("") || d.screen.restoreWindows() > 0 {
-			return
-		}
-	}
-	d.newWindow()
-}
-
-// start는 Chrome이 꺼져 있으면 켜고 true를 돌려준다.
-func (d *Desktop) start(link string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.closed {
-		d.closed, d.link = false, link
-		d.reopen <- struct{}{}
-		return true
-	}
-	if d.procs["Chrome"] == nil { // 곧 다시 시작된다
-		d.link = cmp.Or(link, d.link)
-		return true
-	}
-	return false
-}
-
-func (d *Desktop) newWindow(link ...string) {
-	cmd := exec.Command("google-chrome-stable", append([]string{"--user-data-dir=" + d.profile()}, link...)...)
-	cmd.Env = d.screen.env()
-	if cmd.Start() == nil {
-		go cmd.Wait()
-	}
-}
-
-// checkGPU는 Chrome이 GPU로 그리지 못하면 CPU 방식으로 다시 시작한다.
-// GPU 없이 GPU용 설정을 쓰면 CPU를 훨씬 많이 쓰기 때문이다.
-func (d *Desktop) checkGPU() {
-	pid := func() int { return d.pid("Chrome") }
-	always := func() bool { return true }
-	if drawsWithGPU("Chrome", "chrome/chrome", d.node, always) {
-		gpuCrashes("Chrome", "chrome/chrome", pid, always)
-	}
-	log.Print(tr("Chrome이 GPU로 그리지 못해 CPU 방식으로 다시 시작합니다", "Chrome could not draw with the GPU, restarting with the CPU"))
-	d.mu.Lock()
-	d.node, d.gpuNote = "", "failed"
-	c := d.procs["Chrome"]
-	d.restart = c != nil
-	d.mu.Unlock()
-	if c != nil && c.Process != nil {
-		c.Process.Signal(syscall.SIGTERM)
 	}
 }
 
@@ -419,6 +291,10 @@ func gpuCrashes(name, app string, main func() int, live func() bool) {
 		if p == "" || p == last {
 			continue
 		}
+		// 주소를 넘기려고 같은 프로그램을 한 번 더 실행하면 GPU 프로세스도 잠깐 하나 더 뜬다. 쓰던 것이 살아 있으면 죽은 게 아니다.
+		if _, err := os.Stat(last); last != "" && err == nil {
+			continue
+		}
 		if last != "" {
 			log.Printf(tr("%s의 GPU 프로세스가 비정상 종료되어 다시 시작됐습니다", "The GPU process of %s crashed and was restarted"), name)
 			crashes = append(crashes, time.Now())
@@ -439,16 +315,6 @@ func (d *Desktop) pid(name string) int {
 	return 0
 }
 
-// drawInfo는 Chrome이 그리는 GPU의 제조사와, GPU를 쓰지 않는 이유를 돌려준다.
-func (d *Desktop) drawInfo() (maker, note string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.node != "" {
-		maker = gpuMaker(d.node)
-	}
-	return maker, d.gpuNote
-}
-
 // modeline은 주사율이 정확히 hz가 되는 화면 모드를 만든다. Chrome은 이 주사율에
 // 맞춰 그리므로, 픽셀 클럭(MHz)이 틀리면 영상 프레임을 버린다.
 func modeline(w, h, hz int) []string {
@@ -464,24 +330,4 @@ func fitSize(w, h, maxPixels int) (int, int) {
 		w, h = w*95/100, h*95/100
 	}
 	return w &^ 1, h &^ 1
-}
-
-// stop은 Chrome이 프로필을 저장하고 끝날 때까지 기다린다.
-func (d *Desktop) stop() {
-	d.mu.Lock()
-	d.stopping = true
-	c := d.procs["Chrome"]
-	d.mu.Unlock()
-	if c != nil && c.Process != nil {
-		c.Process.Signal(syscall.SIGTERM)
-		for i := 0; i < 70; i++ {
-			d.mu.Lock()
-			_, alive := d.procs["Chrome"]
-			d.mu.Unlock()
-			if !alive {
-				break
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
 }

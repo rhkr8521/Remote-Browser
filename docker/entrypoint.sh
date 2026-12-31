@@ -1,6 +1,7 @@
 #!/bin/sh
-# root로 시작해 권한만 정리한다. 밖에서 오는 연결을 받는 문지기는 app, 기본 계정의 화면과 Chrome은
-# 64001번, 추가한 계정은 그다음 번호의 일반 사용자로 실행한다(server/supervise.go).
+# root로 시작해 권한만 정리한다. 밖에서 오는 연결을 받는 문지기는 app, 기본 계정의 Chrome은
+# 64001번, 추가한 계정은 64100번부터의 일반 사용자로 실행한다. 화면을 맡는 프로그램은 거기서 1000을 뺀
+# 번호로 따로 실행한다(server/supervise.go).
 set -e
 export LOG_LANG="${LOG_LANG:-${BROWSER_LANG:-ko}}"
 t() { case "${LOG_LANG:-ko}" in ko*) echo "$1" ;; *) echo "$2" ;; esac; }
@@ -23,14 +24,11 @@ if [ "$(stat -c %u "$DATA_DIR")" != "$(id -u app)" ]; then
   chown app:app "$DATA_DIR"
 fi
 # 앱 사용자는 이 폴더를 지나 자기 폴더로만 갈 수 있다. 나머지는 읽지 못한다.
-mkdir -p "$DATA_DIR/profile" && chown app:app "$DATA_DIR/profile"
 find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name chrome ! -name dev ! -name kakao ! -type l -exec chmod go-rwx {} +
 chmod 711 "$DATA_DIR"
 # 0.7.0까지는 Chrome이 문지기와 같은 사용자였다. 비밀번호 정보를 볼 수 없게 한 번 나눈다.
-owner=64001
-for d in profile transfer; do
-  [ ! -d "$DATA_DIR/$d" ] || [ "$(stat -c %u "$DATA_DIR/$d")" = "$owner" ] || chown -hR "$owner:$owner" "$DATA_DIR/$d"
-done
+chrome=64001 screen=63001
+[ ! -d "$DATA_DIR/profile" ] || [ "$(stat -c %u "$DATA_DIR/profile")" = "$chrome" ] || chown -hR "$chrome:$chrome" "$DATA_DIR/profile"
 
 if [ $# -eq 0 ] && ! chrome-update; then
   if [ ! -x "$DATA_DIR/chrome/chrome" ]; then
@@ -46,8 +44,8 @@ run_app() {
   id=$1 user=$2 u=$3 g=$4 home=$5 display=$6
   shift 6
   # 소켓은 상대쪽 그룹만 접속할 수 있다.
-  install -d -o "$u" -g "$owner" -m 2710 "/run/rb-apps/$id"
-  install -d -o "$owner" -g "$g" -m 2710 "/run/rb-open/$id"
+  install -d -o "$u" -g "$screen" -m 2710 "/run/rb-apps/$id"
+  install -d -o "$screen" -g "$g" -m 2710 "/run/rb-open/$id"
   # 비밀번호 같은 설정이 넘어가지 않게 환경 변수는 필요한 것만 준다.
   # shellcheck disable=SC2016,SC2086
   setpriv --reuid="$u" --regid="$g" $app_groups --inh-caps=-all --bounding-set=-all --no-new-privs \
@@ -65,11 +63,11 @@ start_apps() {
   work=${WORKSPACE_DIR:-$dev/workspace}
   if [ -n "${WORKSPACE_DIR:-}" ]; then
     uid=$(stat -c %u "$work") gid=$(stat -c %g "$work")
-    if [ "$uid" = 0 ] || { [ "$uid" -ge 64000 ] && [ "$uid" -lt 65000 ]; }; then
+    if [ "$uid" = 0 ] || { [ "$uid" -ge 63000 ] && [ "$uid" -lt 65000 ]; }; then
       t "연결한 폴더의 주인이 일반 사용자가 아니어서 앱이 파일을 고치지 못할 수 있습니다." "The connected folder is not owned by a regular user, so apps may not be able to change its files."
       uid=1000 gid=1000
     fi
-    if [ "$gid" = 0 ] || { [ "$gid" -ge 64000 ] && [ "$gid" -lt 65000 ]; }; then gid=$uid; fi
+    if [ "$gid" = 0 ] || { [ "$gid" -ge 63000 ] && [ "$gid" -lt 65000 ]; }; then gid=$uid; fi
   fi
   sed -i "s/^dev:x:[0-9]*:[0-9]*:/dev:x:$uid:$gid:/" /etc/passwd
   sed -i "s/^dev:x:[0-9]*:/dev:x:$gid:/" /etc/group
@@ -96,7 +94,7 @@ start_apps() {
   fi
   run_app claude dev "$uid" "$gid" "$dev" :1 WORKSPACE_DIR="$work" \
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa \
-    GTK_IM_MODULE=rb GTK_IM_MODULE_FILE=/etc/remote-browser/immodules.cache RB_IM_SOCKET=/run/rb-open/claude/im.sock
+    GTK_IM_MODULE=rb GTK_IM_MODULE_FILE=/etc/remote-browser/immodules.cache RB_IM_SOCKET=/run/rb-open/claude/im.sock LD_PRELOAD=/usr/lib/remote-browser/rb-shm.so
   # 카카오톡은 명령을 실행하는 Claude가 대화를 읽지 못하게 다른 사용자로 실행한다.
   if [ "$(dpkg --print-architecture)" = amd64 ]; then
     kakao=$DATA_DIR/kakao
@@ -105,7 +103,7 @@ start_apps() {
     run_app kakao kakao 64002 64002 "$kakao" :2 \
       __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa
   fi
-  export APPS_READY=1
+  export APPS_READY=1 RB_APP_GIDS="$gid,64002"
 }
 # 다운로드한 파일을 사용자의 브라우저로 보낼 수 있게 정해진 폴더에 저장하게 한다.
 files_policy=/etc/opt/chrome/policies/managed/files.json

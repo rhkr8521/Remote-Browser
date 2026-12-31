@@ -79,8 +79,20 @@ jobs:
           fi
           # 다운로드 폴더와, 파일 선택을 가로채는 버스가 준비됐는지 확인한다.
           docker exec rb-test grep -q '/run/rb/${user_name}/down' /etc/opt/chrome/policies/managed/files.json || fail "다운로드 폴더가 설정되지 않음"
-          docker exec -u 64001 rb-test dbus-send --bus=unix:path=/run/rb/u64001/files.bus --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Properties.Get string:org.freedesktop.portal.FileChooser string:version || fail "파일 선택을 가로채지 못함"
+          docker exec -u 64001 rb-test dbus-send --bus=unix:path=/run/rb/open64001/files.bus --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Properties.Get string:org.freedesktop.portal.FileChooser string:version || fail "파일 선택을 가로채지 못함"
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/files/x)" = 401 || fail "로그인 없이 파일을 받을 수 있음"
+          # Chrome(64001)은 화면을 맡는 프로그램(63001)과 분리돼 앱 화면의 키, 접속자 통로, 남의 화면 메모리에 닿지 못해야 한다.
+          docker exec rb-test pgrep -u 64001 -f type=renderer >/dev/null || fail "Chrome이 정해진 사용자로 실행되지 않음"
+          docker exec rb-test pgrep -u 63001 -f 'remote-browser worker' >/dev/null || fail "화면을 맡는 프로그램이 분리되지 않음"
+          for f in /run/rb/u63001/Xauthority /run/rb-open/claude/Xauthority /run/rb-open/kakao/Xauthority; do
+            docker exec rb-test test -s $f || continue
+            if docker exec -u 64001 rb-test cat $f >/dev/null 2>&1; then fail "Chrome이 $f 를 읽을 수 있음"; fi
+          done
+          for d in /run/rb/64001 /run/rb/u63001 /run/rb-open/claude /run/rb-apps/claude; do
+            if docker exec -u 64001 rb-test test -x $d; then fail "Chrome이 $d 에 들어갈 수 있음"; fi
+          done
+          docker exec rb-test cat /proc/sysvipc/shm > shm.txt
+          if awk 'NR>1 && $3%10' shm.txt | grep .; then fail "모두가 읽을 수 있는 화면 메모리가 있음"; fi
           docker logs rb-test 2>&1 | grep 'Chrome 종료됨' && fail "Chrome이 비정상 종료됨"
           docker top rb-test > top.txt
           docker logs rb-test > log.txt 2>&1
@@ -196,7 +208,7 @@ jobs:
           user() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"user\":\"$1\",\"password\":\"$2\"}" localhost:8080/api/login; }
           printf 'ci-second-only\nci-second-only\n' | sudo remote-browser user add ci
           test "$(user ci ci-second-only)" = 200 || { echo "::error::추가한 계정으로 로그인되지 않음"; exit 1; }
-          sudo docker exec remote-browser pgrep -u 64100 -f 'remote-browser worker' || { echo "::error::계정이 다른 사용자로 실행되지 않음"; exit 1; }
+          sudo docker exec remote-browser pgrep -u 63100 -f 'remote-browser worker' || { echo "::error::계정이 다른 사용자로 실행되지 않음"; exit 1; }
           if sudo docker exec -u 64100 remote-browser ls /data/profile; then echo "::error::다른 계정의 파일이 보임"; exit 1; fi
           key=$(sudo docker exec -u app -e XDG_RUNTIME_DIR=/tmp/runtime-app remote-browser remote-browser 2fa new ci test | sed -n 's/^key=//p')
           code=$(python3 -c 'import base64,hashlib,hmac,struct,sys,time; h=hmac.new(base64.b32decode(sys.argv[1].replace(" ","")),struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest(); o=h[-1]&15; print("%06d"%((struct.unpack(">I",h[o:o+4])[0]&0x7fffffff)%1000000))' "$key")

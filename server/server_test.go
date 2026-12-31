@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -506,7 +507,10 @@ func fileServer(t *testing.T) (*Files, *Client, http.Handler) {
 	t.Setenv("RB_RUN", t.TempDir())
 	s := &Server{cfg: &Config{Auth: true, Files: true, Password: "x"}, clients: map[*Client]struct{}{}}
 	a := testAuthWith(s.cfg)
-	f, err := newFiles(s, t.TempDir())
+	root := t.TempDir()
+	must(os.MkdirAll(filepath.Join(root, "down"), 0o700))
+	must(os.MkdirAll(filepath.Join(root, "up"), 0o700))
+	f, err := newFiles(s, root, func(name string) { markSent(filepath.Join(root, "down", name)) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1177,5 +1181,59 @@ func TestLoginTiming(t *testing.T) {
 		if d := took(name); d < base/4 {
 			t.Errorf("%s가 너무 빠름: %v (없는 아이디 %v)", name, d, base)
 		}
+	}
+}
+
+func TestOpenPlain(t *testing.T) {
+	dir := t.TempDir()
+	at := func(n string) string { return filepath.Join(dir, n) }
+	must(os.WriteFile(at("file"), []byte("x"), 0o600))
+	must(os.Symlink(at("file"), at("link")))
+	must(syscall.Mkfifo(at("pipe"), 0o600))
+	for name, want := range map[string]bool{"file": true, "link": false, "pipe": false, ".": false} {
+		f, err := openPlain(at(name))
+		if (err == nil) != want {
+			t.Errorf("%s: %v", name, err)
+		}
+		if f != nil {
+			f.Close()
+		}
+	}
+}
+
+func TestAppFor(t *testing.T) {
+	for link, want := range map[string]string{"claude://login?x=1": "claude", "https://claude.ai": "", "file:///etc/passwd": "", "claudex://a": ""} {
+		a := appFor(link)
+		if a.id != want {
+			t.Errorf("%s: %q", link, a.id)
+		}
+		if _, app, ok := checkLink(link, a.scheme); app != (want != "") || ok != (want != "" || strings.HasPrefix(link, "https:")) {
+			t.Errorf("%s: %v %v", link, app, ok)
+		}
+	}
+}
+
+// 창을 닫으면 다시 열 때까지 기다리고, 비정상 종료나 설정 변경은 바로 다시 켜야 한다.
+func TestChromeReopen(t *testing.T) {
+	h := &chromeHost{cfg: &Config{}, reopen: make(chan struct{}, 1)}
+	if !h.open("https://a") || h.link != "https://a" {
+		t.Error("꺼져 있을 때 주소를 기억하지 않음")
+	}
+	if h.waitReopen(errCode, time.Hour) || h.waitReopen(nil, time.Second) {
+		t.Error("비정상 종료를 닫은 것으로 봄")
+	}
+	h.restart = true
+	if !h.waitReopen(errCode, time.Second) || h.restart {
+		t.Error("설정 변경을 처리하지 않음")
+	}
+	done := make(chan bool)
+	go func() { done <- h.waitReopen(nil, time.Hour) }()
+	for h.mu.Lock(); !h.closed; h.mu.Lock() {
+		h.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	h.mu.Unlock()
+	if !h.open("https://b") || !<-done || h.link != "https://b" || h.closed {
+		t.Error("닫힌 Chrome을 다시 켜지 않음")
 	}
 }

@@ -37,6 +37,7 @@ const (
 type Files struct {
 	srv      *Server
 	down, up string
+	mark     func(name string) // 다시 시작해도 또 보내지 않게 표시한다. 파일의 주인은 Chrome 쪽이다
 
 	mu    sync.Mutex
 	seen  map[string]*download // 파일 이름별
@@ -67,10 +68,10 @@ type pick struct {
 	answer   func(paths []string) // nil이면 취소
 }
 
-func newFiles(s *Server, root string) (*Files, error) {
-	f := &Files{srv: s, down: filepath.Join(root, "down"), up: filepath.Join(root, "up"), seen: map[string]*download{}, picks: map[string]*pick{}}
-	os.RemoveAll(f.up) // 이전 Chrome이 쓰던 파일은 더 필요 없다
-	return f, errors.Join(os.MkdirAll(f.down, 0o700), os.MkdirAll(f.up, 0o700))
+func newFiles(s *Server, root string, mark func(string)) (*Files, error) {
+	f := &Files{srv: s, down: filepath.Join(root, "down"), up: filepath.Join(root, "up"), mark: mark, seen: map[string]*download{}, picks: map[string]*pick{}}
+	_, err := os.ReadDir(f.up) // 폴더는 supervise.go가 비워서 만든다
+	return f, err
 }
 
 func newID() string {
@@ -191,6 +192,19 @@ func (c *sentCounter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// openPlain은 보통 파일만 연다. 이 폴더는 Chrome 쪽이 쓰므로, 뚫린 Chrome이 다른 파일을 가리키는 링크를 놓을 수 있다.
+func openPlain(name string) (*os.File, error) {
+	file, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := file.Stat(); err != nil || !st.Mode().IsRegular() {
+		file.Close()
+		return nil, os.ErrInvalid
+	}
+	return file, nil
+}
+
 func (f *Files) get(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	d := f.byID(r.PathValue("id"))
@@ -203,7 +217,7 @@ func (f *Files) get(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	c := &sentCounter{ResponseWriter: w}
 	full := false
-	if file, err := os.Open(filepath.Join(f.down, d.name)); err == nil {
+	if file, err := openPlain(filepath.Join(f.down, d.name)); err == nil {
 		h := w.Header()
 		h.Set("Content-Type", "application/octet-stream")
 		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": d.name}))
@@ -220,7 +234,7 @@ func (f *Files) get(w http.ResponseWriter, r *http.Request) {
 	d.active--
 	if full && d.sent.IsZero() {
 		d.sent = time.Now()
-		os.Chmod(filepath.Join(f.down, d.name), 0o400) // 다시 시작해도 또 보내지 않게 표시한다
+		f.mark(d.name)
 		log.Printf(tr("파일 다운로드 (%s, %s)", "File downloaded (%s, %s)"), r.Header.Get(headWho), fileSize(d.size))
 		f.srv.broadcast(map[string]any{"t": "filedone", "id": d.id})
 	}
@@ -358,10 +372,10 @@ func (f *Files) write(file string, off int64, body io.Reader) (int64, error) {
 	if syscall.Statfs(f.up, &fs) == nil && fs.Bavail*uint64(fs.Bsize) < minFree {
 		return 0, syscall.ENOSPC
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
 		return 0, err
 	}
-	out, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY, 0o600)
+	out, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY, 0o640) // Chrome은 읽기만 한다
 	if err != nil {
 		return 0, err
 	}

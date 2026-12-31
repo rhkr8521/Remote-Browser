@@ -172,7 +172,7 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 - 모든 로그는 서버의 `/var/log/remote-browser/`에 날짜와 함께 남습니다. 달마다 나누어 12개월분을 보관합니다. 비밀번호와 방문한 사이트는 기록하지 않습니다. Compose로 설치했다면 `docker compose logs`로 봅니다.
 - 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. `sudo remote-browser lan off`로 막을 수 있습니다. 그러면 공유기, NAS, 다른 PC, 이 서버와 다른 컨테이너에 접속할 수 없고 인터넷만 됩니다. DNS 서버에는 이름을 묻는 것만 허용합니다. 공유기 관리 화면이 공인 IP로도 열린다면 공유기에서 따로 막아야 합니다. 이 기능은 apt로 설치했을 때만 쓸 수 있습니다.
 - **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome이나 다른 앱과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. Claude가 카카오톡 대화를 읽을 수도 없습니다. 하지만 연결한 폴더에는 접근할 수 있고, 내부망도 `lan off`로 막지 않으면 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요(Apps에 Chrome만 남습니다). `AUTH=false`면 자동으로 꺼집니다.
-- 로그인과 비밀번호를 맡는 프로그램, 계정마다 켜지는 화면과 Chrome, Claude, 카카오톡은 컨테이너 안에서 서로 다른 사용자로 실행되어 서로의 파일을 읽을 수 없습니다. 추가한 계정의 비밀번호는 되돌릴 수 없는 값으로만 저장합니다. 모두 한 컨테이너 안에 있으므로, 믿을 수 없는 사람에게는 계정 대신 서버를 따로 두세요.
+- 로그인과 비밀번호를 맡는 프로그램, 화면을 전달하는 프로그램, 계정마다 켜지는 Chrome, Claude, 카카오톡은 컨테이너 안에서 모두 다른 사용자로 실행되어 서로의 파일과 화면을 볼 수 없습니다. 웹페이지가 Chrome을 뚫더라도 다른 앱의 화면이나 접속 통로에는 닿지 못하게 하려는 것입니다. 추가한 계정의 비밀번호는 되돌릴 수 없는 값으로만 저장합니다. 모두 한 컨테이너 안에 있으므로, 믿을 수 없는 사람에게는 계정 대신 서버를 따로 두세요.
 - `seccomp=unconfined`는 Chrome이 자체 샌드박스를 만들기 위해 필요합니다. 대신 접속을 받는 프로그램과 Chrome은 권한이 전혀 없는 일반 사용자로 실행됩니다. root로 남는 것은 이들을 켜고 끄는 작은 프로그램뿐이고 외부 접속을 받지 않습니다. 이 옵션이 없으면 Chrome 샌드박스가 꺼지므로 빼지 마세요.
 - Chrome은 이미지에 들어 있지 않습니다. 시작할 때마다 Google 공식 저장소에서 서명을 확인하고 최신 버전을 받습니다. 오래 켜 두었다면 가끔 다시 시작해 주세요.
 
@@ -194,6 +194,7 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 | `server/convert.c` | 색 변환과 축소 (libyuv) |
 | `server/input.go` | 키보드, 마우스, 한글, 클립보드, 커서 |
 | `server/supervise.go` | 문지기와 계정별 프로그램을 각각 다른 사용자로 실행 |
+| `server/chrome.go` | Chrome을 전용 사용자로 켜고 끄기 |
 | `server/gate.go` | 문지기: 로그인한 사람을 자기 계정의 프로그램으로 연결 |
 | `server/media.go` | 포트 하나로 들어온 영상 연결을 계정별로 나누기 |
 | `server/users.go`, `server/qr.go` | 계정, 비밀번호, 2단계 인증 |
@@ -204,7 +205,8 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 | `server/screen.go` | 가상 화면 하나의 크기와 상태 |
 | `server/windows.go` | 카카오톡처럼 창이 여럿인 앱의 창 배치 |
 | `ime/im-rb.c`, `server/ime.go` | 조합 중인 한글을 원격 입력창에 보여 주는 입력기 |
-| `server/desktop.go` | 가상 화면, 소리, Chrome 실행과 복구 |
+| `server/desktop.go` | 가상 화면과 소리 실행과 복구 |
+| `ime/rb-shm.c` | 화면을 주고받는 공유 메모리를 다른 사용자가 못 읽게 막기 |
 | `ime/rb-type.c` | Wine으로 실행하는 앱에 글자를 넣는 Windows용 도우미 |
 | `docker/chrome-update.sh`, `docker/claude-update.sh` | Chrome과 Claude 내려받기와 업데이트 |
 | `docker/kakaotalk.sh`, `docker/wine-slim.py` | Wine과 카카오톡 내려받기, 업데이트, 실행 |

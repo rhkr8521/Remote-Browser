@@ -60,6 +60,16 @@ func findApp(id string) *appDef {
 	return nil
 }
 
+// appFor는 주소의 앞부분(claude:)을 쓰는 앱을 찾는다. 없으면 아무 주소도 앱으로 넘기지 않는 빈 값이다.
+func appFor(link string) *appDef {
+	for _, a := range appDefs {
+		if a.scheme != "" && strings.HasPrefix(link, a.scheme+":") {
+			return a
+		}
+	}
+	return &appDef{}
+}
+
 /* ---------- 앱 사용자로 도는 쪽 ---------- */
 
 type appHost struct {
@@ -281,11 +291,11 @@ func listenSocket(network, path string) (net.Listener, error) {
 // openLink는 앱이 원격 Chrome에 주소를 열 때(로그인 화면 등), 그리고 Chrome이 claude: 주소로
 // 앱에 돌아갈 때 xdg-open 대신 실행된다.
 func openLink(addr string) error {
-	app := findApp(env("APP_ID", "claude")) // Chrome이 claude: 주소를 열 때는 정해져 있지 않다
-	if app == nil {
-		return errors.New(tr("열 수 없는 주소입니다", "this address cannot be opened"))
+	path := os.Getenv("RB_OPEN_SOCKET") // Chrome에서 불렀다
+	if app := findApp(os.Getenv("APP_ID")); app != nil {
+		path = app.openSocket()
 	}
-	c, err := net.DialTimeout("unix", app.openSocket(), 3*time.Second)
+	c, err := net.DialTimeout("unix", path, 3*time.Second)
 	if err != nil {
 		return err
 	}
@@ -340,8 +350,9 @@ func (a *appDef) ask(method, path, body string) (string, error) {
 	return string(bytes.TrimSpace(b)), err
 }
 
-func (s *Server) listenOpen(a *appDef) {
-	ln, err := listenUnix(a.openSocket())
+// listenOpen은 앱이나 Chrome이(a가 nil) 여는 주소를 받는다.
+func (s *Server) listenOpen(path string, a *appDef) {
+	ln, err := listenUnix(path)
 	if err != nil {
 		log.Printf(tr("앱과 Chrome을 잇는 기능을 켤 수 없습니다: %v", "Could not connect apps with Chrome: %v"), err)
 		return
@@ -355,9 +366,13 @@ func (s *Server) listenOpen(a *appDef) {
 			defer c.Close()
 			c.SetDeadline(time.Now().Add(5 * time.Second))
 			line, _ := bufio.NewReaderSize(c, 16<<10).ReadString('\n')
-			link, app, ok := checkLink(line, a.scheme)
+			to := a
+			if to == nil { // Chrome은 claude: 같은 주소로 앱에 돌아간다
+				to = appFor(line)
+			}
+			link, app, ok := checkLink(line, to.scheme)
 			if ok && app {
-				ok = s.openApp(a, link, 1) == nil
+				ok = s.openApp(to, link, 1) == nil
 			} else if ok {
 				s.desktop.openChrome(link)
 				s.show(s.desktop.screen)

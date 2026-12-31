@@ -54,7 +54,7 @@ func (portalProps) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
 
 // startPortal은 Chrome보다 먼저 불러야 한다.
 func startPortal(d *Desktop, f *Files) error {
-	addr := "unix:path=" + filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "files.bus")
+	addr := busAddress(d.uid)
 	os.Remove(strings.TrimPrefix(addr, "unix:path="))
 	d.keep(d.screen, "D-Bus", "dbus-daemon", "--config-file=/etc/remote-browser/dbus.conf", "--nofork", "--address="+addr)
 	p := &portal{files: f}
@@ -68,7 +68,7 @@ func startPortal(d *Desktop, f *Files) error {
 	if err != nil {
 		return err
 	}
-	os.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
+	d.chromeSet.Bus = addr
 	go func() {
 		for {
 			<-p.conn.Context().Done()

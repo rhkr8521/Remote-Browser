@@ -111,6 +111,8 @@ func main() {
 		supervise()
 	case "gate":
 		runGate()
+	case "chrome":
+		runChromeHost()
 	case "worker", "bench":
 	default:
 		log.Fatalf(tr("알 수 없는 명령: %s", "Unknown command: %s"), mode)
@@ -124,7 +126,7 @@ func main() {
 	runWorker()
 }
 
-// runWorker는 계정 하나의 화면, 소리, Chrome을 맡는다. 문지기가 로그인을 확인하고 넘긴 연결만 받는다.
+// runWorker는 계정 하나의 화면, 소리, 앱을 맡는다. Chrome은 다른 사용자로 띄운 chromeHost가 맡는다. 문지기가 로그인을 확인하고 넘긴 연결만 받는다.
 func runWorker() {
 	uid := envInt("RB_UID", ownerUID, 1, 1<<30)
 	if name := os.Getenv("RB_ACCOUNT"); name != "" {
@@ -132,9 +134,6 @@ func runWorker() {
 		log.SetFlags(log.Ltime | log.Lmsgprefix)
 	}
 	cfg := loadConfig(false)
-	if err := prepareFolders(cfg.DataDir); err != nil {
-		log.Fatalf(tr("데이터 폴더를 쓸 수 없습니다: %v", "Could not use the data folder: %v"), err)
-	}
 	dir := workerDir(uid)
 	udp, err := listenPackets(filepath.Join(dir, "udp.sock"), cfg.Port)
 	if err != nil {
@@ -145,7 +144,7 @@ func runWorker() {
 		log.Fatal(err)
 	}
 	profile := sharedEncoder(cfg, uid == ownerUID)
-	desktop, err := startDesktop(cfg, profile.FPS)
+	desktop, err := startDesktop(cfg, uid, profile.FPS)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -162,7 +161,7 @@ func runWorker() {
 	stream.start()
 	go s.monitor()
 	if cfg.Files {
-		if s.files, err = newFiles(s, filepath.Join(cfg.DataDir, "transfer")); err == nil {
+		if s.files, err = newFiles(s, filepath.Join(cfg.DataDir, "transfer"), func(name string) { desktop.chrome.ask("POST", "/sent", name) }); err == nil {
 			err = startPortal(desktop, s.files)
 		}
 		if err != nil {
@@ -176,8 +175,9 @@ func runWorker() {
 		s.launch.Do(desktop.startChrome)
 	}
 	if cfg.Apps {
+		go s.listenOpen(filepath.Join(shareDir(uid), "open.sock"), nil)
 		for _, a := range appDefs {
-			go s.listenOpen(a)
+			go s.listenOpen(a.openSocket(), a)
 		}
 	}
 	ln, err := listenUnix(filepath.Join(dir, "http.sock"))
@@ -201,20 +201,6 @@ func runWorker() {
 	}
 	desktop.stop()
 	wg.Wait()
-}
-
-// prepareFolders는 계정의 폴더를 만든다. root가 만들면 계정이 심볼릭 링크로 바꿔치기해 다른 폴더의
-// 주인을 바꾸게 할 수 있으므로, 계정의 권한으로 직접 만든다.
-func prepareFolders(data string) error {
-	for _, d := range []string{"profile", "transfer/down", "transfer/up"} {
-		if err := os.MkdirAll(filepath.Join(data, d), 0o700); err != nil {
-			return err
-		}
-	}
-	// Chrome 정책은 모든 계정이 같아서 다운로드 폴더를 /run/rb/<사용자 이름>/down으로 찾는다.
-	link := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "down")
-	os.Remove(link)
-	return os.Symlink(filepath.Join(data, "transfer", "down"), link)
 }
 
 func encoderFile() string { return filepath.Join(runDir(), "encoder") }
