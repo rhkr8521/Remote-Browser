@@ -59,11 +59,17 @@ jobs:
             curl -fs -b jar -H 'Content-Type: application/json' -d '{}' localhost:8080/api/apps/kakao/open || fail "카카오톡을 열지 못함"
             for i in $(seq 300); do curl -fs -b jar localhost:8080/api/apps > apps.json; grep -Eq '"kakao"[^}]*("active":true|"failed")' apps.json && break; sleep 1; done
             cat apps.json
-            grep -Eq '"kakao"[^}]*"running","active":true' apps.json || fail "카카오톡이 뜨지 않음"
-            sleep 5
-            docker exec rb-test pgrep -u kakao -f rb-type.exe || fail "카카오톡 글자 도우미가 없음"
+            if grep -Eq '"kakao"[^}]*"running","active":true' apps.json; then
+              sleep 5
+              docker exec rb-test pgrep -u kakao -f rb-type.exe || fail "카카오톡 글자 도우미가 없음"
+              docker exec -u kakao rb-test test -s /data/kakao/.local/share/fonts/remote-browser/RemoteBrowserSansKR-Regular.otf || fail "이모지 글꼴이 없음"
+            elif curl -sSI -m 20 --retry 2 -o /dev/null https://app-pc.kakaocdn.net/talk/win32/x64/KakaoTalk_Setup.exe; then
+              fail "카카오톡이 뜨지 않음"
+            else # GitHub에서 카카오 서버에 연결되지 않을 때가 있다. 이미지 문제가 아니다
+              echo "::warning::카카오 서버에 연결되지 않아 카카오톡 실행은 확인하지 못함"
+            fi
             docker exec -u kakao rb-test python3 -I /usr/local/lib/remote-browser/wine-emoji.py /data/kakao/.local/lib/wine || fail "이모지 수정이 이 Wine에 맞지 않음"
-            docker exec -u kakao rb-test test -s /data/kakao/.local/share/fonts/remote-browser/RemoteBrowserSansKR-Regular.otf || fail "이모지 글꼴이 없음"
+            docker exec rb-test test -s /usr/lib/remote-browser/fonts/RemoteBrowserSansKR-Regular.otf || fail "이미지에 이모지 글꼴이 없음"
             if docker exec -u dev rb-test ls /data/kakao; then fail "Claude가 카카오톡 데이터를 읽을 수 있음"; fi
             if docker exec -u kakao rb-test ls /data/dev; then fail "카카오톡이 Claude 데이터를 읽을 수 있음"; fi
           else
