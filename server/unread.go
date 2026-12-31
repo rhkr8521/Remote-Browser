@@ -136,11 +136,7 @@ func (u *unread) changed(p *image.RGBA, scale float64) (found bool, pic *image.R
 		}
 		u.known[b.id] = true
 		if !first && !found {
-			at := row(b.rect, p.Rect.Dx(), p.Rect.Dy(), scale)
-			found, pic = true, image.NewRGBA(image.Rect(0, 0, at.w, at.h))
-			for y := range at.h {
-				copy(pic.Pix[y*pic.Stride:(y+1)*pic.Stride], p.Pix[(at.y+y)*p.Stride+at.x*4:])
-			}
+			found, pic = true, chatRow(p, b.rect, scale)
 		}
 	}
 	u.pending = pending

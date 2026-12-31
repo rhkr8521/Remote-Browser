@@ -71,3 +71,47 @@ func TestUnread(t *testing.T) {
 		}
 	}
 }
+
+// 창을 아무리 넓혀도 사진의 너비는 같고, 이름과 내용의 끝과 숫자가 모두 들어 있어야 한다.
+func TestChatRow(t *testing.T) {
+	red, gray := color.RGBA{254, 78, 53, 255}, color.RGBA{90, 90, 90, 255}
+	for _, scale := range []int{1, 2} {
+		for _, wide := range []int{420, 800, 1200, 1900} {
+			for _, words := range []int{0, 2, 8, 60} {
+				s := func(v int) int { return v * scale }
+				p := image.NewRGBA(image.Rect(0, 0, s(wide), s(300)))
+				fill := func(x, y, w, h int, c color.Color) {
+					draw.Draw(p, image.Rect(s(x), s(y), s(x+w), s(y+h)), image.NewUniform(c), image.Point{}, draw.Src)
+				}
+				fill(0, 0, wide, 300, color.White)
+				fill(134, 112, 60, 12, color.Black)
+				count := 0
+				for n := range words {
+					if x := 134 + n*14; x+10 < wide-50 {
+						fill(x, 136, 10, 10, gray)
+						count++
+					}
+				}
+				fill(wide-60, 113, 45, 9, gray)
+				fill(wide-36, 134, 22, 16, red)
+				got := chatRow(p, rect{s(wide - 36), s(134), s(22), s(16)}, float64(scale))
+				if got.Rect.Dx() != s(rowWidth) {
+					t.Errorf("%d배 %d: 너비 %d", scale, wide, got.Rect.Dx())
+				}
+				seen := map[color.RGBA]int{}
+				for y := range got.Rect.Dy() {
+					for x := range got.Rect.Dx() {
+						seen[got.RGBAAt(x, y)]++
+					}
+				}
+				unit := scale * scale
+				if seen[red] != 22*16*unit || seen[color.RGBA{0, 0, 0, 255}] != 60*12*unit {
+					t.Errorf("%d배 %d: 이름이나 숫자가 잘림 %v", scale, wide, seen)
+				}
+				if text := seen[gray]/unit - 45*9; words <= 8 && text != count*100 || words > 8 && (text < min(count, 40)*100 || text%100 != 0) {
+					t.Errorf("%d배 %d 글자 %d개: 내용 %d", scale, wide, count, text)
+				}
+			}
+		}
+	}
+}
