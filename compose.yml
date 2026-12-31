@@ -3,6 +3,7 @@ services:
     image: ${IMAGE:-ghcr.io/rhkr8521/remote-browser:latest}
     build: .
     container_name: remote-browser
+    hostname: remote-browser # 바뀌면 카카오톡 같은 앱이 다른 PC로 여길 수 있다
     restart: unless-stopped
     ports:
       - "${PORT:-8080}:${PORT:-8080}/tcp"

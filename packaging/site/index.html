@@ -13,9 +13,9 @@
 }
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Open Chrome on your own server from any browser. 1080p 60 fps video with sound, installs with apt, x64 and arm64.">
+<meta name="description" content="Keep one Chrome on your own server and use it from any PC, tablet, or phone. Tabs, logins, and apps stay in one place. Installs with apt on x64 and arm64.">
 <meta property="og:title" content="Remote Browser">
-<meta property="og:description" content="Open Chrome on your own server from any browser.">
+<meta property="og:description" content="One Chrome on your own server, used from any PC, tablet, or phone.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://rhkr8521.github.io/Remote-Browser/">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -56,9 +56,10 @@ h1 { font-size: clamp(36px, 4.4vw, 54px); line-height: 1.18; letter-spacing: -.0
 .go .main { background: var(--sun); color: #1b1f12; font-weight: 700; text-decoration: none; padding: 13px 26px; border-radius: 10px; }
 .go .main:hover { background: #ffdc7a; }
 .go a:not(.main) { min-height: 44px; display: inline-flex; align-items: center; }
-.scene { display: block; width: calc(100% + max(5vw, 18px)); max-width: none; align-self: end; }
-.played { transform-origin: 178px 0; animation: play 40s linear infinite; }
-@keyframes play { from { transform: scaleX(.45); } to { transform: scaleX(1.9); } }
+.scene { display: block; width: calc(100% + max(5vw, 18px, (100vw - 1160px) / 2)); max-width: none; align-self: end; }
+.pick { --row: 66px; transform: translateY(var(--row)); animation: pick 9s cubic-bezier(.6, 0, .3, 1) infinite; } /* PC와 휴대폰에서 같은 줄이 함께 움직인다 */
+.pick.tel { --row: 50px; }
+@keyframes pick { 0%, 25% { transform: translateY(var(--row)); } 33%, 58% { transform: translateY(calc(var(--row) * 3)); } 66%, 92% { transform: none; } 100% { transform: translateY(var(--row)); } }
 
 /* 설치 */
 .install { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 28px clamp(28px, 5vw, 72px); }
@@ -74,10 +75,10 @@ h1 { font-size: clamp(36px, 4.4vw, 54px); line-height: 1.18; letter-spacing: -.0
 
 /* 특징 */
 .soft { background: var(--soft); }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px clamp(24px, 4vw, 56px); margin-top: 40px; }
-.facts b { display: block; font-size: clamp(38px, 5vw, 60px); line-height: 1.1; letter-spacing: -.04em; color: var(--link); }
-.facts p { margin-top: 10px; }
-.more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px clamp(28px, 5vw, 72px); margin-top: 48px; padding-top: 40px; border-top: 1px solid var(--line); }
+.topics { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 0 clamp(28px, 5vw, 72px); margin-top: 44px; }
+.topics > * { padding: 32px 0; border-top: 1px solid var(--line); }
+.topic { font-size: 23px; line-height: 1.35; letter-spacing: -.01em; }
+.more { display: grid; gap: 24px; }
 .more p { color: var(--dim); margin-top: 4px; }
 
 /* 관리 */
@@ -94,18 +95,19 @@ footer a { color: #fff; min-height: 44px; display: inline-flex; align-items: cen
 footer p { flex: 1 1 320px; }
 
 @media (max-width: 860px) {
-  .split, .install, .two { grid-template-columns: minmax(0, 1fr); }
+  .topics > .topic { padding-bottom: 0; }
+  .topics > .more { padding-top: 16px; border-top: 0; }
+  .split, .install, .two, .topics { grid-template-columns: minmax(0, 1fr); }
   .copy { padding: 20px 0 0; }
   .copy p { max-width: 46ch; }
 }
 @media (max-width: 600px) {
   nav { gap: 4px 16px; }
   nav a[href='#install'] { display: none; }
-  .facts, .more { grid-template-columns: minmax(0, 1fr); }
   dl div { grid-template-columns: minmax(0, 1fr); }
   .cmd pre { padding: 58px 16px 16px; }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .played { animation: none; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .pick { animation: none; } }
 </style>
 </head>
 <body>
@@ -113,7 +115,7 @@ footer p { flex: 1 1 320px; }
 <header class="hero">
   <div class="in">
     <nav aria-label="Main">
-      <a class="name" href="./"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="5" width="36" height="30" rx="6" fill="#eaf3ee"/><rect x="6" y="14" width="28" height="17" rx="2.5" fill="#1f6f5c"/><circle cx="8.5" cy="9.6" r="1.6" fill="#1f6f5c"/><circle cx="13.5" cy="9.6" r="1.6" fill="#1f6f5c"/><path d="M17 18.5v8l7-4z" fill="#ffcf4a"/></svg>Remote Browser</a>
+      <a class="name" href="./"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="5" width="36" height="30" rx="6" fill="#eaf3ee"/><rect x="6" y="14" width="28" height="17" rx="2.5" fill="#1f6f5c"/><circle cx="8.5" cy="9.6" r="1.6" fill="#1f6f5c"/><circle cx="13.5" cy="9.6" r="1.6" fill="#1f6f5c"/><path d="M17 16.500v11.500l3-2.700 2 4 2.300-1.100-2-3.900 4-.4z" fill="#ffcf4a"/></svg>Remote Browser</a>
       <a href="#install"><span lang="ko">설치</span><span lang="en">Install</span></a>
       <a href="https://github.com/rhkr8521/Remote-Browser">GitHub</a>
       <button id="lang" type="button"><span lang="ko">English</span><span lang="en">한국어</span></button>
@@ -121,15 +123,10 @@ footer p { flex: 1 1 320px; }
     <div class="split">
       <div class="copy">
         <h1><span lang="ko">주소만 치면 서버의 Chrome이 열립니다</span><span lang="en">Type an address, get your server's Chrome</span></h1>
-        <p><span lang="ko">프로그램을 따로 깔지 않아도, 쓰던 브라우저에서 서버의 Chrome을 그대로 조작합니다. 유튜브도 소리와 함께 부드럽게 나옵니다.</span><span lang="en">Control Chrome on your server from the browser you already use, with nothing extra to install. YouTube plays smoothly, with sound.</span></p>
+        <p><span lang="ko">PC에서 보던 화면을 휴대폰에서 그대로 이어서 씁니다. 탭과 로그인은 서버에 있고, 접속하는 기기에는 아무것도 깔지 않습니다.</span><span lang="en">Pick up on your phone exactly where you left off on your PC. Tabs and logins stay on the server, with nothing to install on your devices.</span></p>
         <div class="go"><a class="main" href="#install"><span lang="ko">apt로 설치하기</span><span lang="en">Install with apt</span></a><a href="https://github.com/rhkr8521/Remote-Browser"><span lang="ko">소스 코드 보기</span><span lang="en">View source</span></a></div>
       </div>
-      <svg class="scene" viewBox="0 0 760 540" role="img" aria-label="A browser window showing the server's Chrome playing a video">
-        <defs>
-          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a6ea8"/><stop offset=".55" stop-color="#f2a65e"/><stop offset="1" stop-color="#ffd98a"/></linearGradient>
-          <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e79a5b"/><stop offset="1" stop-color="#2b5877"/></linearGradient>
-          <clipPath id="film"><rect x="152" y="196" width="420" height="250" rx="10"/></clipPath>
-        </defs>
+      <svg class="scene" viewBox="0 0 760 540" role="img" aria-label="The same server Chrome open on a computer and a phone">
         <path d="M64 44h740v520H64z" fill="#0d4033"/>
         <!-- 내 브라우저 -->
         <rect x="40" y="20" width="760" height="560" rx="18" fill="#f4f8f6"/>
@@ -138,33 +135,30 @@ footer p { flex: 1 1 320px; }
         <text x="164" y="57" font-size="20" fill="#14211d" font-family="IBM Plex Mono, ui-monospace, monospace">http://my-server:8080</text>
         <!-- 서버의 Chrome -->
         <rect x="58" y="88" width="720" height="480" rx="10" fill="#d5e4dd"/>
-        <path d="M78 98h196q10 0 10 10v26H68v-26q0-10 10-10z" fill="#fff"/>
-        <circle cx="92" cy="116" r="8" fill="#e2503f"/><path d="M89.500 111.500v9l7-4.500z" fill="#fff"/>
-        <rect x="110" y="111" width="112" height="10" rx="5" fill="#9fb3aa"/>
+        <path d="M78 98h176q10 0 10 10v26H68v-26q0-10 10-10z" fill="#fff"/>
+        <rect x="84" y="108" width="16" height="16" rx="4" fill="#1f6f5c"/><rect x="110" y="111" width="96" height="10" rx="5" fill="#9fb3aa"/>
+        <rect x="284" y="108" width="16" height="16" rx="4" fill="#3a6ea8"/><rect x="310" y="111" width="78" height="10" rx="5" fill="#b3c6be"/>
+        <rect x="444" y="108" width="16" height="16" rx="4" fill="#ffcf4a"/><rect x="470" y="111" width="88" height="10" rx="5" fill="#b3c6be"/>
         <rect x="58" y="134" width="720" height="434" fill="#fff"/>
         <rect x="130" y="144" width="602" height="28" rx="14" fill="#e9f0ed"/>
         <g stroke="#7d9188" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M84 151l-7 7 7 7M102 151l7 7-7 7"/></g>
         <rect x="150" y="153" width="190" height="10" rx="5" fill="#a9bbb3"/>
-        <!-- 영상 -->
-        <g clip-path="url(#film)">
-          <rect x="152" y="196" width="420" height="160" fill="url(#sky)"/>
-          <circle cx="418" cy="318" r="34" fill="#fff1c4"/>
-          <path d="M152 340q50-58 96-40 34 14 62-16 44-34 92 20 40 22 72-4 50-32 98 24v40H152z" fill="#8d6a83"/>
-          <path d="M152 356q40-60 84-46 28 8 52 46z" fill="#4d4a6e"/><path d="M236 310q28 8 52 46h-40q-2-28-12-46z" fill="#38365a"/>
-          <path d="M470 356q36-66 102-62v62z" fill="#4d4a6e"/>
-          <rect x="152" y="352" width="420" height="94" fill="url(#sea)"/>
-          <g fill="#fff1c4"><rect x="384" y="362" width="68" height="5" rx="2.500"/><rect x="396" y="375" width="50" height="5" rx="2.500"/><rect x="390" y="388" width="42" height="4" rx="2"/><rect x="406" y="401" width="26" height="4" rx="2"/></g>
-          <path d="M252 392h84q-8 20-24 20h-40q-14 0-20-20z" fill="#f4f8f6"/><path d="M296 392h40q-8 20-24 20h-22z" fill="#c9d6d9"/>
-          <path d="M292 318v68h-38q28-24 38-68z" fill="#fff"/><path d="M298 326v60h30q-22-22-30-60z" fill="#e2503f"/>
-          <rect x="152" y="414" width="420" height="32" fill="#0b1a1c" opacity=".55"/>
-          <rect x="178" y="427" width="368" height="6" rx="3" fill="#fff" opacity=".45"/>
-          <rect class="played" x="178" y="427" width="180" height="6" rx="3" fill="#ffcf4a"/>
-        </g>
-        <rect x="152" y="462" width="300" height="14" rx="7" fill="#2c3d37"/>
-        <circle cx="168" cy="504" r="16" fill="#ffcf4a"/><rect x="196" y="492" width="130" height="10" rx="5" fill="#8fa39a"/><rect x="196" y="509" width="86" height="8" rx="4" fill="#c4d2cc"/>
-        <g><rect x="596" y="196" width="150" height="84" rx="8" fill="#e2503f"/><circle cx="671" cy="238" r="22" fill="#ffb3a6"/><rect x="596" y="290" width="118" height="9" rx="4.500" fill="#a9bbb3"/></g>
-        <g><rect x="596" y="318" width="150" height="84" rx="8" fill="#3a6ea8"/><path d="M596 394l46-44 34 30 24-18 46 40v0q0 0-8 0H604q-8 0-8-8z" fill="#a8cbe8"/><rect x="596" y="412" width="96" height="9" rx="4.500" fill="#a9bbb3"/></g>
-        <g><rect x="596" y="440" width="150" height="84" rx="8" fill="#ffcf4a"/><path d="M646 466h50v32h-50z" fill="#b9811a"/></g>
+        <!-- 목록과 문서 -->
+        <rect class="pick" x="66" y="190" width="250" height="56" rx="10" fill="#fff0c2"/>
+        <circle cx="96" cy="218" r="13" fill="#e2503f"/><rect x="122" y="205" width="84" height="9" rx="4" fill="#4c6159"/><rect x="122" y="223" width="122" height="7" rx="4" fill="#b9cbc3"/><circle cx="96" cy="284" r="13" fill="#3a6ea8"/><rect x="122" y="271" width="112" height="9" rx="4" fill="#4c6159"/><rect x="122" y="289" width="150" height="7" rx="4" fill="#b9cbc3"/><circle cx="96" cy="350" r="13" fill="#ffcf4a"/><rect x="122" y="337" width="70" height="9" rx="4" fill="#4c6159"/><rect x="122" y="355" width="108" height="7" rx="4" fill="#b9cbc3"/><circle cx="96" cy="416" r="13" fill="#1f6f5c"/><rect x="122" y="403" width="98" height="9" rx="4" fill="#4c6159"/><rect x="122" y="421" width="136" height="7" rx="4" fill="#b9cbc3"/><circle cx="96" cy="482" r="13" fill="#8d6a83"/><rect x="122" y="469" width="88" height="9" rx="4" fill="#4c6159"/><rect x="122" y="487" width="126" height="7" rx="4" fill="#b9cbc3"/>
+        <path d="M326 184v384" stroke="#dbe6e1" stroke-width="2"/>
+        <rect x="352" y="200" width="196" height="17" rx="8" fill="#2c3d37"/><rect x="352" y="228" width="112" height="9" rx="4.500" fill="#b9cbc3"/>
+        <g fill="#c4d2cc"><rect x="352" y="262" width="196" height="9" rx="4.500"/><rect x="352" y="282" width="184" height="9" rx="4.500"/><rect x="352" y="302" width="150" height="9" rx="4.500"/></g>
+        <rect x="352" y="334" width="196" height="132" rx="10" fill="#eaf3ee"/>
+        <g fill="#1f6f5c"><rect x="374" y="408" width="24" height="40" rx="4"/><rect x="410" y="384" width="24" height="64" rx="4"/><rect x="446" y="396" width="24" height="52" rx="4"/></g><rect x="482" y="356" width="24" height="92" rx="4" fill="#ffcf4a"/>
+        <g fill="#c4d2cc"><rect x="352" y="488" width="190" height="9" rx="4.500"/><rect x="352" y="508" width="168" height="9" rx="4.500"/></g>
+        <!-- 휴대폰 -->
+        <rect x="566" y="222" width="190" height="360" rx="28" fill="#0a2f26"/><rect x="575" y="232" width="172" height="350" rx="20" fill="#fff"/>
+        <rect x="586" y="254" width="150" height="26" rx="13" fill="#e9f0ed"/><rect x="600" y="263" width="86" height="8" rx="4" fill="#a9bbb3"/>
+        <rect x="590" y="294" width="64" height="11" rx="5.500" fill="#2c3d37"/>
+        <rect class="pick tel" x="581" y="318" width="160" height="43" rx="8" fill="#fff0c2"/>
+        <circle cx="605" cy="339" r="10" fill="#e2503f"/><rect x="624" y="329" width="64" height="7" rx="3" fill="#4c6159"/><rect x="624" y="343" width="93" height="5" rx="3" fill="#b9cbc3"/><circle cx="605" cy="389" r="10" fill="#3a6ea8"/><rect x="624" y="379" width="85" height="7" rx="3" fill="#4c6159"/><rect x="624" y="393" width="114" height="5" rx="3" fill="#b9cbc3"/><circle cx="605" cy="439" r="10" fill="#ffcf4a"/><rect x="624" y="429" width="53" height="7" rx="3" fill="#4c6159"/><rect x="624" y="443" width="82" height="5" rx="3" fill="#b9cbc3"/><circle cx="605" cy="489" r="10" fill="#1f6f5c"/><rect x="624" y="479" width="74" height="7" rx="3" fill="#4c6159"/><rect x="624" y="493" width="103" height="5" rx="3" fill="#b9cbc3"/><circle cx="605" cy="539" r="10" fill="#8d6a83"/><rect x="624" y="529" width="67" height="7" rx="3" fill="#4c6159"/><rect x="624" y="543" width="96" height="5" rx="3" fill="#b9cbc3"/>
+        <path class="pick" d="M236 214v34l9-8 6 13 8-4-6-12 12-1z" fill="#14211d" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke"/>
       </svg>
     </div>
   </div>
@@ -196,7 +190,7 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
       </li>
       <li>
         <h3><span lang="ko">표시된 주소로 접속합니다</span><span lang="en">Open the address it shows</span></h3>
-        <p><span lang="ko">다른 PC의 브라우저에 주소를 넣고 로그인하면 Chrome이 바로 나옵니다.</span><span lang="en">Enter it in a browser on any other computer, log in, and Chrome appears.</span></p>
+        <p><span lang="ko">다른 기기의 브라우저에 주소를 넣고 로그인하면 Chrome이 바로 나옵니다.</span><span lang="en">Enter it in a browser on any other device, log in, and Chrome appears.</span></p>
       </li>
     </ol>
   </div>
@@ -204,17 +198,27 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
 
 <section class="band soft">
   <div class="in">
-    <h2><span lang="ko">영상이 끊기지 않는 데 집중했습니다</span><span lang="en">Built to keep video smooth</span></h2>
-    <div class="facts">
-      <div><b>60fps</b><p><span lang="ko">1080p 화면과 스테레오 소리를 WebRTC로 보냅니다. 서버가 느리면 해상도와 프레임을 알아서 낮춥니다.</span><span lang="en">1080p video and stereo sound over WebRTC. If the server is slow, resolution and frame rate drop automatically.</span></p></div>
-      <div><b><span lang="ko">포트 1개</span><span lang="en">1 port</span></b><p><span lang="ko">8080번을 TCP와 UDP로 열면 됩니다. UDP가 막힌 곳에서는 TCP로 자동 전환합니다.</span><span lang="en">Open 8080 for TCP and UDP. Where UDP is blocked, it switches to TCP.</span></p></div>
-      <div><b>x64, arm64</b><p><span lang="ko">버전을 낼 때마다 두 종류의 실제 서버에서 설치와 로그인을 시험합니다.</span><span lang="en">Every release is installed and logged in to on real servers of both kinds.</span></p></div>
-    </div>
-    <div class="more">
-      <div><h3><span lang="ko">로그인</span><span lang="en">Login</span></h3><p><span lang="ko">로그인 전에는 화면과 입력을 모두 서버에서 막습니다. Google Authenticator 같은 앱의 번호를 함께 묻게 할 수도 있습니다.</span><span lang="en">The server blocks both picture and input until you log in. You can also require a code from an app such as Google Authenticator.</span></p></div>
-      <div><h3><span lang="ko">한글 입력</span><span lang="en">Korean and other input methods</span></h3><p><span lang="ko">쓰던 입력기 그대로, 조합 중인 글자도 원격 입력창에 바로 보입니다.</span><span lang="en">Use your own input method; text appears in the remote field as you compose it.</span></p></div>
-      <div><h3><span lang="ko">복사와 붙여넣기</span><span lang="en">Copy and paste</span></h3><p><span lang="ko">내 컴퓨터와 서버의 Chrome 사이에서 텍스트를 양방향으로 옮깁니다.</span><span lang="en">Move text both ways between your computer and the server's Chrome.</span></p></div>
-      <div><h3><span lang="ko">회선에 맞춘 화질</span><span lang="en">Quality that follows your connection</span></h3><p><span lang="ko">인터넷이 느려지면 화질을 낮춰 재생을 이어 가고, 회복되면 되돌립니다.</span><span lang="en">When the network slows down, quality drops to keep playing, then recovers.</span></p></div>
+    <h2><span lang="ko">브라우저 하나를 모든 기기에서</span><span lang="en">One browser for all your devices</span></h2>
+    <p class="lead"><span lang="ko">Chrome은 서버에서 계속 켜져 있고, 접속한 기기에는 화면만 보입니다. 기기를 바꿔도 하던 일이 끊기지 않습니다.</span><span lang="en">Chrome keeps running on the server and your device only shows the picture, so switching devices never interrupts what you were doing.</span></p>
+    <div class="topics">
+      <h3 class="topic"><span lang="ko">이어서 쓰기</span><span lang="en">Carry on anywhere</span></h3>
+      <div class="more">
+        <div><h3><span lang="ko">탭과 로그인이 그대로</span><span lang="en">Tabs and logins stay put</span></h3><p><span lang="ko">열어 둔 탭, 로그인한 사이트, 확장 프로그램이 서버에 있어 어디서 접속해도 같습니다.</span><span lang="en">Open tabs, signed-in sites, and extensions live on the server, so they are the same wherever you connect.</span></p></div>
+        <div><h3><span lang="ko">휴대폰과 태블릿에서도</span><span lang="en">Phones and tablets too</span></h3><p><span lang="ko">손가락으로 밀어 스크롤하고, 입력창을 누르면 키보드가 열립니다.</span><span lang="en">Swipe to scroll, and tap a text field to bring up the keyboard.</span></p></div>
+        <div><h3><span lang="ko">부드러운 화면과 소리</span><span lang="en">Smooth picture and sound</span></h3><p><span lang="ko">문서도 영상도 최대 60fps로 보여 주고, 인터넷이나 서버가 느려지면 화질을 알아서 맞춥니다.</span><span lang="en">Documents and videos alike at up to 60 fps, adjusting quality when the network or server slows down.</span></p></div>
+      </div>
+      <h3 class="topic"><span lang="ko">파일과 앱</span><span lang="en">Files and apps</span></h3>
+      <div class="more">
+        <div><h3><span lang="ko">파일은 내 기기로</span><span lang="en">Files go to your device</span></h3><p><span lang="ko">원격 Chrome에서 받은 파일은 지금 쓰는 기기에 저장되고, 올릴 때는 내 기기의 파일을 고릅니다.</span><span lang="en">Downloads are saved on the device in front of you, and uploads pick files from it.</span></p></div>
+        <div><h3><span lang="ko">복사와 한글 입력</span><span lang="en">Copy, paste, and typing</span></h3><p><span lang="ko">글자를 양쪽으로 복사하고, 조합 중인 한글도 입력창에 바로 보입니다.</span><span lang="en">Copy text both ways and type with your own input method, including Korean.</span></p></div>
+        <div><h3><span lang="ko">Claude와 카카오톡</span><span lang="en">Claude and KakaoTalk</span></h3><p><span lang="ko">메뉴에서 앱을 골라 함께 씁니다. 카카오톡은 x64 서버에서만 되며, 카카오가 공식으로 지원하는 방식은 아닙니다.</span><span lang="en">Open them from the menu next to Chrome. KakaoTalk needs an x64 server and is not officially supported by Kakao.</span></p></div>
+      </div>
+      <h3 class="topic"><span lang="ko">안전하게 나눠 쓰기</span><span lang="en">Share it safely</span></h3>
+      <div class="more">
+        <div><h3><span lang="ko">사람마다 다른 계정</span><span lang="en">An account per person</span></h3><p><span lang="ko">계정마다 Chrome, 방문 기록, 로그인 상태가 따로입니다.</span><span lang="en">Each account has its own Chrome, history, and signed-in sites.</span></p></div>
+        <div><h3><span lang="ko">2단계 인증과 차단</span><span lang="en">Two-step login and blocking</span></h3><p><span lang="ko">인증 앱의 번호를 함께 묻고, 5번 틀린 주소는 막습니다. 접속 기록은 서버에 남습니다.</span><span lang="en">Ask for a code from an authenticator app, block an address after 5 wrong tries, and keep a log on the server.</span></p></div>
+        <div><h3><span lang="ko">내부망 보호</span><span lang="en">Protect your network</span></h3><p><span lang="ko">원격 Chrome이 집이나 회사의 내부망에 접근하지 못하게 막을 수 있습니다.</span><span lang="en">You can keep the remote Chrome away from your home or office network.</span></p></div>
+      </div>
     </div>
   </div>
 </section>

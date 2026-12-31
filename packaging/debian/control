@@ -6,9 +6,10 @@ Section: web
 Priority: optional
 Depends: docker.io | docker-ce | moby-engine, bash (>= 4.4), curl, iproute2, systemd
 Homepage: https://github.com/@REPO@
-Description: Chrome in your browser, streamed from your own server
+Description: one Chrome on your own server, used from any device
  Open one address, log in, and use a Chrome that runs on the server.
- Video and sound are streamed over WebRTC at up to 1080p 60 fps.
+ Tabs, logins, and apps stay there, so any PC, tablet, or phone can pick
+ up where another left off.
  .
  The browser runs in a Docker container for amd64 and arm64. The image is
  downloaded the first time the service starts.

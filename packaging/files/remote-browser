@@ -918,7 +918,8 @@ cmd_run() {
   exec > >(save_log) 2>&1
   local port args
   port=$(get PORT 8080)
-  args=(--rm --name "$NAME" --shm-size 2g --security-opt seccomp=unconfined
+  # 이름을 정하지 않으면 업데이트할 때마다 바뀌어 카카오톡 같은 앱이 다른 PC로 여길 수 있다.
+  args=(--rm --name "$NAME" --hostname "$NAME" --shm-size 2g --security-opt seccomp=unconfined
     --env-file "$CONF" -e "PORT=$port" -e "LOG_LANG=$UI" -v "$NAME:/data"
     -p "$port:$port/tcp" -p "$port:$port/udp")
   if [ "$(get GPU auto)" != off ] && compgen -G '/dev/dri/renderD*' >/dev/null; then
