@@ -75,10 +75,20 @@ start_apps() {
     sh -c 'umask 022; while :; do remote-browser apps; sleep 2; done' &
   export APPS_READY=1
 }
+# 다운로드한 파일을 사용자의 브라우저로 보낼 수 있게 정해진 폴더에 저장하게 한다.
+files_policy=/etc/opt/chrome/policies/managed/files.json
 off() { case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in 0 | false | off | no) return 0 ;; esac; return 1; }
 # 앱은 명령을 실행할 수 있으므로 로그인을 끄면 함께 끈다.
 unset APPS_READY
 if [ $# -eq 0 ] && ! off "${APPS:-on}" && ! off "${AUTH:-on}"; then start_apps; fi
+
+unset FILES_READY
+rm -f "$files_policy"
+if [ $# -eq 0 ] && ! off "${FILES:-on}" && ! off "${AUTH:-on}"; then
+  install -d -o app -g app -m 700 "$DATA_DIR/transfer" "$DATA_DIR/transfer/down" "$DATA_DIR/transfer/up"
+  printf '{"DownloadDirectory":"%s"}\n' "$DATA_DIR/transfer/down" > "$files_policy"
+  export FILES_READY=1
+fi
 
 # GPU 장치의 그룹 번호는 PC마다 달라서 실행할 때 확인한다.
 groups=$(id -g app)

@@ -54,6 +54,10 @@ jobs:
           for u in app dev; do
             docker exec -u $u rb-test sh -c 'cat /proc/[0-9]*/maps 2>/dev/null | grep -q im-rb.so' || fail "$u 프로그램에 한글 입력기가 없음"
           done
+          # 다운로드 폴더와, 파일 선택을 가로채는 버스가 준비됐는지 확인한다.
+          docker exec rb-test grep -q /data/transfer/down /etc/opt/chrome/policies/managed/files.json || fail "다운로드 폴더가 설정되지 않음"
+          docker exec -u app rb-test dbus-send --bus=unix:path=/tmp/runtime-app/files.bus --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Properties.Get string:org.freedesktop.portal.FileChooser string:version || fail "파일 선택을 가로채지 못함"
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/files/x)" = 401 || fail "로그인 없이 파일을 받을 수 있음"
           docker logs rb-test 2>&1 | grep 'Chrome 종료됨' && fail "Chrome이 비정상 종료됨"
           docker top rb-test > top.txt
           docker logs rb-test > log.txt 2>&1

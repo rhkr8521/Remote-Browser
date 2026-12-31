@@ -21,6 +21,7 @@ services:
       CHROME_GPU: ${CHROME_GPU:-false}
       FPS: ${FPS:-60}
       APPS: ${APPS:-true}
+      FILES: ${FILES:-true}
       WORKSPACE_DIR: /workspace
       MAX_BITRATE: ${MAX_BITRATE:-12000}
       FORCE_HTTPS: ${FORCE_HTTPS:-false}

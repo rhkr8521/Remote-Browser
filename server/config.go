@@ -33,6 +33,7 @@ type Config struct {
 	ChromeFlags  []string
 	ChromeGPU    bool
 	Apps         bool
+	Files        bool
 }
 
 func env(k, def string) string {
@@ -100,6 +101,7 @@ func loadConfig() *Config {
 	}
 	// 앱은 명령을 실행할 수 있으므로 로그인 없이는 열어 주지 않는다.
 	c.Apps = c.Apps && c.Auth && os.Getenv("APPS_READY") == "1"
+	c.Files = c.Auth && os.Getenv("FILES_READY") == "1"
 	if f := env("PASSWORD_FILE", ""); f != "" {
 		b, err := os.ReadFile(f)
 		if err != nil {

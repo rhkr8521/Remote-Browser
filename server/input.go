@@ -398,6 +398,39 @@ func watchWindows(x *xgb.Conn, root xproto.Window, onFull, onVisible func(bool))
 	}
 }
 
+// restoreWindows는 최소화한 창을 모두 되돌리고 창의 수를 돌려준다.
+func (sc *Screen) restoreWindows() int {
+	x, err := xgb.NewConnDisplay(sc.display)
+	if err != nil {
+		return 0
+	}
+	defer x.Close()
+	root := xproto.Setup(x).DefaultScreen(x).Root
+	atom := func(name string) xproto.Atom {
+		if r, err := xproto.InternAtom(x, false, uint16(len(name)), name).Reply(); err == nil {
+			return r.Atom
+		}
+		return 0
+	}
+	list := func(w xproto.Window, prop xproto.Atom) (out []uint32) {
+		if r, err := xproto.GetProperty(x, false, w, prop, xproto.GetPropertyTypeAny, 0, 256).Reply(); err == nil && r.Format == 32 {
+			for v := r.Value; len(v) >= 4; v = v[4:] {
+				out = append(out, xgb.Get32(v))
+			}
+		}
+		return out
+	}
+	active, state, hidden := atom("_NET_ACTIVE_WINDOW"), atom("_NET_WM_STATE"), uint32(atom("_NET_WM_STATE_HIDDEN"))
+	all := list(root, atom("_NET_CLIENT_LIST"))
+	for _, w := range all {
+		if slices.Contains(list(xproto.Window(w), state), hidden) {
+			ev := xproto.ClientMessageEvent{Format: 32, Window: xproto.Window(w), Type: active, Data: xproto.ClientMessageDataUnionData32New([]uint32{2, 0, 0, 0, 0})}
+			xproto.SendEventChecked(x, false, root, xproto.EventMaskSubstructureRedirect|xproto.EventMaskSubstructureNotify, string(ev.Bytes())).Check()
+		}
+	}
+	return len(all)
+}
+
 type cursorMsg struct {
 	T   string `json:"t"`
 	Img string `json:"img"`

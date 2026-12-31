@@ -38,7 +38,7 @@ FROM base
 RUN set -e; groupadd -g 64000 app; useradd -m -u 64000 -g app app; \
     groupadd -g 1000 dev; useradd -M -d /data/dev -s /bin/bash -u 1000 -g dev dev; \
     install -d -o dev -g dev /workspace
-COPY docker/openbox.xml /etc/remote-browser/openbox.xml
+COPY docker/openbox.xml docker/dbus.conf /etc/remote-browser/
 COPY docker/chrome-policy.json /etc/opt/chrome/policies/managed/remote-browser.json
 COPY docker/chrome.list docker/chrome-apt.conf docker/claude.list ime/immodules.cache /etc/remote-browser/
 COPY docker/chrome-update.sh /usr/local/bin/chrome-update

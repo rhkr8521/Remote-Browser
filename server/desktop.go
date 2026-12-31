@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -15,7 +17,7 @@ import (
 	"time"
 )
 
-const maxW, maxH = 3840, 2160
+const maxW, maxH, minW = 3840, 2160, 500
 
 // Desktop은 가상 화면, 소리, 창 관리자, Chrome을 띄우고 죽으면 되살린다.
 type Desktop struct {
@@ -26,6 +28,11 @@ type Desktop struct {
 	screen   *Screen
 	node     string // Chrome이 그릴 때 쓰는 GPU 장치. 비어 있으면 CPU로 그린다
 	gpuNote  string // GPU로 그리지 못하는 이유
+
+	closed  bool          // 사용자가 Chrome 창을 모두 닫아 끝났다
+	restart bool          // 설정을 바꾸려고 일부러 끝내는 중이다
+	link    string        // 다음에 켤 때 열 주소
+	reopen  chan struct{} // 닫힌 Chrome을 다시 켜라는 신호
 }
 
 func (d *Desktop) keep(sc *Screen, name string, args ...string) {
@@ -60,6 +67,9 @@ func (d *Desktop) keepFunc(sc *Screen, name string, command func() []string) {
 			d.mu.Unlock()
 			if stop {
 				return
+			}
+			if name == "Chrome" && d.waitReopen(err, time.Since(start)) {
+				continue
 			}
 			log.Printf(tr("%s 종료됨 (%v), 다시 시작합니다", "%s exited (%v), restarting"), name, err)
 			if name == screenProc || name == appScreenProc {
@@ -146,7 +156,7 @@ func writeXauth(apps bool) error {
 
 func startDesktop(cfg *Config, fps int) (*Desktop, error) {
 	sc := &Screen{id: "chrome", display: os.Getenv("DISPLAY"), output: "screen", imeSocket: filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "im.sock")}
-	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}, screen: sc}
+	d := &Desktop{cfg: cfg, procs: map[string]*exec.Cmd{}, screen: sc, reopen: make(chan struct{}, 1)}
 	sc.clean()
 	if err := writeXauth(cfg.Apps); err != nil {
 		return nil, fmt.Errorf(tr("화면 접근 키를 만들 수 없습니다: %w", "could not create the display access key: %w"), err)
@@ -203,13 +213,11 @@ func (d *Desktop) startChrome() {
 	for _, f := range []string{"SingletonLock", "SingletonSocket", "SingletonCookie"} {
 		os.Remove(filepath.Join(profile, f))
 	}
-	// 창 버튼(최소화 등)을 누르면 되돌릴 방법이 없으므로 처음부터 숨긴다.
-	prefs := filepath.Join(profile, "Default", "Preferences")
-	if _, err := os.Stat(prefs); os.IsNotExist(err) {
-		os.MkdirAll(filepath.Dir(prefs), 0o700)
-		os.WriteFile(prefs, []byte(`{"browser":{"custom_chrome_frame":false}}`), 0o600)
-	}
+	showWindowButtons(profile)
 	os.Setenv("LANGUAGE", d.cfg.Lang)
+	if os.Getenv("LANG") == "" { // 없으면 한글 파일 이름을 저장하거나 읽지 못한다
+		os.Setenv("LANG", "C.UTF-8")
+	}
 	args := []string{"google-chrome-stable", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
 		"--start-maximized", "--hide-crash-restore-bubble", "--password-store=basic", "--lang=" + d.cfg.Lang}
 	if exec.Command("unshare", "-U", "true").Run() != nil {
@@ -229,11 +237,105 @@ func (d *Desktop) startChrome() {
 				// GPU가 푼 영상은 이 가상 화면에 그릴 수 없어 재생이 오류로 멈춘다.
 				"--disable-accelerated-video-decode", "--disable-gpu-memory-buffer-video-frames")
 		}
+		link := cmp.Or(d.link, d.cfg.StartURL)
+		d.link = ""
 		d.mu.Unlock()
-		return append(append(all, d.cfg.ChromeFlags...), d.cfg.StartURL)
+		return append(append(all, d.cfg.ChromeFlags...), link)
 	})
 	if d.node != "" {
 		go d.checkGPU()
+	}
+}
+
+// showWindowButtons는 Chrome 창에 최소화·크기 조절·닫기 단추를 보이게 한다. 예전 버전은
+// 숨겨 두었으므로 한 번만 바꾸고, 그 뒤에 사용자가 Chrome 설정에서 바꾼 것은 그대로 둔다.
+func showWindowButtons(profile string) {
+	done := filepath.Join(profile, ".window-buttons")
+	if _, err := os.Stat(done); err == nil {
+		return
+	}
+	file := filepath.Join(profile, "Default", "Preferences")
+	prefs, browser := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if b, err := os.ReadFile(file); err == nil {
+		if json.Unmarshal(b, &prefs) != nil || prefs["browser"] != nil && json.Unmarshal(prefs["browser"], &browser) != nil {
+			return
+		}
+	} else if !os.IsNotExist(err) {
+		return
+	}
+	browser["custom_chrome_frame"] = json.RawMessage("true")
+	prefs["browser"], _ = json.Marshal(browser)
+	b, err := json.Marshal(prefs)
+	if err != nil {
+		return
+	}
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	if os.WriteFile(file+".new", b, 0o600) == nil && os.Rename(file+".new", file) == nil {
+		os.WriteFile(done, nil, 0o600)
+	}
+}
+
+// waitReopen은 사용자가 Chrome을 닫았으면 다시 열 때까지 기다린다. 비정상 종료면 바로 false를 돌려준다.
+func (d *Desktop) waitReopen(err error, ran time.Duration) bool {
+	d.mu.Lock()
+	if d.restart {
+		d.restart = false
+		d.mu.Unlock()
+		return true
+	}
+	if err != nil || ran < 3*time.Second {
+		d.mu.Unlock()
+		return false
+	}
+	d.closed = true
+	d.mu.Unlock()
+	log.Print(tr("Chrome을 닫았습니다. Apps에서 다시 열 수 있습니다.", "Chrome was closed. It can be opened again from Apps."))
+	<-d.reopen
+	return true
+}
+
+// openChrome은 닫힌 Chrome을 다시 켜거나 최소화한 창을 되돌린다. link가 있으면 새 탭으로 연다.
+func (d *Desktop) openChrome(link string) {
+	if d.start(link) {
+		return
+	}
+	if link != "" {
+		d.newWindow(link)
+	}
+	if d.screen.restoreWindows() > 0 || link != "" {
+		return
+	}
+	// 창은 닫혔는데 아직 끝나는 중이거나, 확장 프로그램 때문에 창 없이 남아 있다.
+	for range 30 {
+		time.Sleep(100 * time.Millisecond)
+		if d.start("") || d.screen.restoreWindows() > 0 {
+			return
+		}
+	}
+	d.newWindow()
+}
+
+// start는 Chrome이 꺼져 있으면 켜고 true를 돌려준다.
+func (d *Desktop) start(link string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		d.closed, d.link = false, link
+		d.reopen <- struct{}{}
+		return true
+	}
+	if d.procs["Chrome"] == nil { // 곧 다시 시작된다
+		d.link = cmp.Or(link, d.link)
+		return true
+	}
+	return false
+}
+
+func (d *Desktop) newWindow(link ...string) {
+	cmd := exec.Command("google-chrome-stable", append([]string{"--user-data-dir=" + d.profile()}, link...)...)
+	cmd.Env = d.screen.env()
+	if cmd.Start() == nil {
+		go cmd.Wait()
 	}
 }
 
@@ -262,6 +364,7 @@ func (d *Desktop) checkGPU() {
 	d.mu.Lock()
 	d.node, d.gpuNote = "", "failed"
 	c := d.procs["Chrome"]
+	d.restart = c != nil
 	d.mu.Unlock()
 	if c != nil && c.Process != nil {
 		c.Process.Signal(syscall.SIGTERM)

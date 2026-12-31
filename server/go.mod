@@ -3,6 +3,7 @@ module remote-browser
 go 1.24.0
 
 require (
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/websocket v1.5.3
 	github.com/jezek/xgb v1.3.1
 	github.com/pion/interceptor v0.1.53

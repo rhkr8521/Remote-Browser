@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -348,7 +350,7 @@ func TestAppsNeedLogin(t *testing.T) {
 		}
 	}
 	a.cfg.Apps = false
-	if got := call("GET", "/api/apps", "", "tok"); got != 404 {
+	if got := call("POST", "/api/apps/claude/open", "application/json", "tok"); got != 404 {
 		t.Errorf("꺼 두었는데 %d", got)
 	}
 }
@@ -424,5 +426,188 @@ func TestRelay(t *testing.T) {
 		if byName(host) != want {
 			t.Error(host)
 		}
+	}
+}
+
+func fileServer(t *testing.T) (*Files, *Client, http.Handler) {
+	s := &Server{cfg: &Config{Auth: true, Files: true, Password: "x"}, clients: map[*Client]struct{}{}}
+	s.auth = newAuth(s.cfg)
+	f, err := newFiles(s, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.files = f
+	c := &Client{srv: s, send: make(chan any, 16), done: make(chan struct{})}
+	s.clients[c] = struct{}{}
+	s.auth.sessions["tok"] = time.Now().Add(time.Hour)
+	return f, c, s.routes()
+}
+
+func call(h http.Handler, method, path, body string, login bool) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if method == "POST" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if login {
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: "tok"})
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func next(c *Client) map[string]any {
+	select {
+	case v := <-c.send:
+		return v.(map[string]any)
+	default:
+		return nil
+	}
+}
+
+func TestDownload(t *testing.T) {
+	f, c, h := fileServer(t)
+	now := time.Now()
+	file := filepath.Join(f.down, "한글 파일.txt")
+	os.WriteFile(file, []byte("0123456789"), 0o600)
+	os.WriteFile(filepath.Join(f.down, "b.zip.crdownload"), []byte("x"), 0o600)
+	os.WriteFile(filepath.Join(f.down, "b.zip"), nil, 0o600)
+	f.scan(now)
+	if next(c) != nil {
+		t.Fatal("다 받기 전에 보냄")
+	}
+	f.scan(now.Add(2 * time.Second))
+	m := next(c)
+	if m == nil || m["t"] != "file" || m["name"] != "한글 파일.txt" {
+		t.Fatalf("알림: %v", m)
+	}
+	f.scan(now.Add(20 * time.Second))
+	if m := next(c); m != nil {
+		t.Fatalf("두 번 알림: %v", m)
+	}
+	url := "/api/files/" + m["id"].(string)
+	if w := call(h, "GET", url, "", false); w.Code != 401 {
+		t.Fatalf("로그인 없이 %d", w.Code)
+	}
+	// 받을 사람이 끊기면 다음 사람에게 간다.
+	c2 := &Client{srv: f.srv, send: make(chan any, 16), done: make(chan struct{})}
+	delete(f.srv.clients, c)
+	f.srv.clients[c2] = struct{}{}
+	f.scan(now.Add(21 * time.Second))
+	if m := next(c2); m == nil || m["t"] != "file" {
+		t.Fatalf("다시 접속한 사람에게 알리지 않음: %v", m)
+	}
+	w := call(h, "GET", url, "", true)
+	if w.Body.String() != "0123456789" || !strings.Contains(w.Header().Get("Content-Disposition"), "filename*=utf-8''%ED%95%9C") {
+		t.Fatalf("%q %v", w.Body, w.Header())
+	}
+	if m := next(c2); m == nil || m["t"] != "filedone" {
+		t.Fatalf("완료 알림: %v", m)
+	}
+	f.scan(time.Now().Add(keepSent + time.Second))
+	if _, err := os.Stat(file); err == nil {
+		t.Fatal("보낸 파일이 남음")
+	}
+}
+
+func TestDownloadResume(t *testing.T) {
+	f, c, h := fileServer(t)
+	os.WriteFile(filepath.Join(f.down, "a.bin"), []byte("0123456789"), 0o600)
+	f.scan(time.Now())
+	f.scan(time.Now().Add(2 * time.Second))
+	url := "/api/files/" + next(c)["id"].(string)
+	get := func(rng string) {
+		r := httptest.NewRequest("GET", url, nil)
+		r.Header.Set("Range", rng)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: "tok"})
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	get("bytes=0-3")
+	if next(c) != nil {
+		t.Fatal("일부만 받았는데 끝난 것으로 봄")
+	}
+	get("bytes=4-")
+	if m := next(c); m == nil || m["t"] != "filedone" {
+		t.Fatal("이어받아 끝낸 것을 모름")
+	}
+	// 다시 시작한 서버는 이미 보낸 파일을 또 보내지 않는다.
+	f.seen = map[string]*download{}
+	f.scan(time.Now())
+	if _, err := os.Stat(filepath.Join(f.down, "a.bin")); err == nil {
+		t.Fatal("보낸 파일이 남음")
+	}
+}
+
+func TestUpload(t *testing.T) {
+	f, c, h := fileServer(t)
+	var got []string
+	answered := 0
+	ask := func(multiple, dir bool) string {
+		got = nil
+		f.ask(multiple, dir, []string{".png"}, func(p []string) { got = p; answered++ })
+		return "/api/uploads/" + next(c)["id"].(string)
+	}
+	u := ask(true, false)
+	if w := call(h, "PUT", u+"?i=0&off=0&name=a", "x", false); w.Code != 401 {
+		t.Fatalf("로그인 없이 %d", w.Code)
+	}
+	for _, bad := range []string{"i=0&off=0&name=../x", "i=0&off=0&name=/etc/x", "i=0&off=0&name=a/b", "i=0&off=0&name=..", "i=0&off=0&name=", "i=-1&off=0&name=a", "i=0&off=5&name=a", "i=0&off=0&name=a%00b"} {
+		if w := call(h, "PUT", u+"?"+bad, "x", true); w.Code != 400 {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
+	for _, q := range []string{"i=0&off=0&name=%ED%95%9C.txt", "i=0&off=3&name=%ED%95%9C.txt", "i=0&off=3&name=%ED%95%9C.txt", "i=1&off=0&name=b"} {
+		if w := call(h, "PUT", u+"?"+q, "abc", true); w.Code != 200 {
+			t.Fatalf("%s: %d", q, w.Code)
+		}
+	}
+	if w := call(h, "POST", u, `{"ok":true,"size":8}`, true); w.Code != 409 {
+		t.Fatalf("크기가 달라도 받음: %d", w.Code)
+	}
+	call(h, "POST", u, `{"ok":true,"size":9}`, true)
+	if len(got) != 2 || filepath.Base(got[0]) != "한.txt" {
+		t.Fatalf("%v", got)
+	}
+	if b, _ := os.ReadFile(got[0]); string(b) != "abcabc" {
+		t.Fatalf("%q", b)
+	}
+	next(c)
+	f.srv.cfg.Files = false
+	if w := call(h, "GET", "/api/files/x", "", true); w.Code != 404 || w.Body.String() != "404 page not found\n" {
+		t.Fatalf("꺼 두었는데 %d", w.Code)
+	}
+	f.srv.cfg.Files = true
+
+	u = ask(false, true) // 폴더
+	call(h, "PUT", u+"?i=0&off=0&name=dir/a/b.txt", "1", true)
+	call(h, "PUT", u+"?i=1&off=0&name=dir/c.txt", "2", true)
+	call(h, "POST", u, `{"ok":true,"size":2}`, true)
+	if len(got) != 1 || filepath.Base(got[0]) != "dir" {
+		t.Fatalf("폴더: %v", got)
+	}
+	next(c)
+
+	u = ask(false, false)
+	call(h, "PUT", u+"?i=0&off=0&name=a", "1", true)
+	call(h, "POST", u, `{"ok":false}`, true)
+	if got != nil || answered != 3 {
+		t.Fatal("취소가 전달되지 않음")
+	}
+	if w := call(h, "PUT", u+"?i=0&off=1&name=a", "1", true); w.Code != 404 {
+		t.Fatalf("취소한 뒤에도 받음: %d", w.Code)
+	}
+}
+
+func TestAcceptList(t *testing.T) {
+	type rule = struct {
+		Kind    uint32
+		Pattern string
+	}
+	got := acceptList([]portalFilter{{Rules: []rule{{0, "*.[pP][nN][gG]"}, {0, "*.jpg"}, {1, "image/webp"}}}, {Rules: []rule{{0, "*"}}}})
+	if strings.Join(got, ",") != ".png,.jpg,image/webp" {
+		t.Fatal(got)
+	}
+	if got := acceptList([]portalFilter{{Rules: []rule{{0, "*"}}}}); got != nil {
+		t.Fatal(got)
 	}
 }

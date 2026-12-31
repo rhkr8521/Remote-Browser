@@ -31,14 +31,18 @@ type Server struct {
 	relay   *Relay
 	stream  *Streamer
 	desktop *Desktop
+	files   *Files                 // 파일 주고받기를 껐으면 nil
 	screen  atomic.Pointer[Screen] // 지금 보내는 화면. 바꿀 때는 resize를 잡는다
 
 	appMu   sync.Mutex
 	app     *Screen // 앱 화면. 처음 열 때 만든다
 	wantApp atomic.Bool
 
+	chromeGone atomic.Bool // 보이는 Chrome 창이 없다(닫았거나 최소화했다)
+
 	mu      sync.Mutex
 	clients map[*Client]struct{}
+	last    *Client // 마지막으로 조작한 사람
 	drawn   drawCounter
 	health  Monitor
 
@@ -151,6 +155,17 @@ func main() {
 	}
 	stream.start()
 	go s.monitor()
+	if cfg.Files {
+		if s.files, err = newFiles(s, filepath.Join(cfg.DataDir, "transfer")); err == nil {
+			err = startPortal(desktop, s.files)
+		}
+		if err != nil {
+			log.Printf(tr("파일 올리기를 켤 수 없습니다: %v", "Could not enable file uploads: %v"), err)
+		}
+		if s.files != nil {
+			go s.files.run()
+		}
+	}
 	desktop.startChrome()
 	if cfg.Apps {
 		go s.listenOpen()
@@ -190,8 +205,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/login", s.auth.login)
 	mux.HandleFunc("POST /api/logout", s.auth.logout)
 	mux.HandleFunc("GET /ws", s.serveWS)
-	mux.HandleFunc("GET /api/apps", s.appRoute(s.listApps))
-	mux.HandleFunc("POST /api/apps/{id}/{action}", s.appRoute(s.appAction))
+	mux.HandleFunc("GET /api/apps", s.guard(nil, s.listApps))
+	mux.HandleFunc("POST /api/apps/{id}/{action}", s.guard(nil, s.appAction))
+	if f := s.files; f != nil {
+		mux.HandleFunc("GET /api/files/{id}", s.guard(&s.cfg.Files, f.get))
+		mux.HandleFunc("DELETE /api/files/{id}", s.guard(&s.cfg.Files, f.discard))
+		mux.HandleFunc("PUT /api/uploads/{id}", s.guard(&s.cfg.Files, f.put))
+		mux.HandleFunc("POST /api/uploads/{id}", s.guard(&s.cfg.Files, f.end))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.ForceHTTPS && !isHTTPS(r, s.cfg) && r.URL.Path != "/healthz" {
 			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
@@ -226,6 +247,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	sc := s.screen.Load()
 	c.send <- map[string]any{"t": "app", "id": sc.id}
 	c.send <- map[string]any{"t": "ime", "on": sc.ime.ready()}
+	c.send <- map[string]any{"t": "gone", "on": s.chromeGone.Load()}
 	if m := sc.cursor.Load(); m != nil {
 		c.send <- *m
 	}
@@ -306,11 +328,50 @@ func (c *Client) cleanup() {
 	}
 	c.srv.mu.Lock()
 	delete(c.srv.clients, c)
+	if c.srv.last == c {
+		c.srv.last = nil
+	}
 	c.srv.mu.Unlock()
+}
+
+func (s *Server) connected(c *Client) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.clients[c]
+	return ok
+}
+
+func (s *Server) sameLogin(token string) *Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		if c.token == token {
+			return c
+		}
+	}
+	return nil
+}
+
+// lastUser는 파일을 주고받을 사람이다. 아무도 조작하지 않았으면 접속한 사람 중 하나를 고른다.
+func (s *Server) lastUser() *Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last != nil {
+		return s.last
+	}
+	for c := range s.clients {
+		return c
+	}
+	return nil
 }
 
 func (c *Client) handle(m *message) {
 	s := c.srv
+	if m.T == "b" || m.T == "k" {
+		s.mu.Lock()
+		s.last = c
+		s.mu.Unlock()
+	}
 	input := s.screen.Load().input
 	switch m.T {
 	case "offer":
@@ -393,6 +454,9 @@ func (c *Client) handle(m *message) {
 func (s *Server) setSize(w, h int) {
 	if w <= 0 || h <= 0 {
 		return
+	}
+	if w < minW { // Chrome 창은 이보다 좁아지지 않아 오른쪽이 잘린다. 비율을 지켜 키우고 줄여서 보여 준다
+		w, h = minW, h*minW/w
 	}
 	s.resize.Lock()
 	defer s.resize.Unlock()

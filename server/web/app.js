@@ -4,7 +4,7 @@ const ko = navigator.language.startsWith('ko');
 document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
   user: '아이디', password: '비밀번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그 정보', logout: '로그아웃',
-  apps: { preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
+  apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
     wait: (n) => `${n} 앱을 여는 중입니다. 처음에는 내려받느라 몇 분 걸릴 수 있습니다. 준비되면 화면이 바뀝니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
   wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, blocked: (ip) => `로그인을 여러 번 틀려 이 주소(${ip})가 차단됐습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${ip}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
@@ -14,13 +14,20 @@ const T = ko ? {
     gfxNote: { off: '서버에서 sudo remote-browser gpu on으로 켤 수 있음', nodevice: '쓸 수 있는 Intel/AMD GPU가 없음', failed: 'GPU로 그리지 못해 CPU로 전환됨' },
     limited: '서버 속도에 맞춰 영상 해상도나 프레임을 낮춤', full: '없음',
   },
+  f: {
+    down: '내려받기', save: '다시 받기', drop: '지우기', dropAsk: (n) => `${n} 파일을 받지 않고 서버에서 지울까요?`,
+    pick: '원격 Chrome이 파일을 기다립니다.', pickDir: '원격 Chrome이 폴더를 기다립니다.', choose: '파일 고르기', chooseDir: '폴더 고르기', cancel: '취소',
+    up: (n, p) => `파일 ${n}개 올리는 중 ${p}%`, fail: '파일을 올리지 못했습니다. 연결을 확인하고 다시 시도하세요.', space: '서버의 디스크 공간이 부족해 파일을 올리지 못했습니다.', bad: (n) => `이름 때문에 올릴 수 없는 파일입니다: ${n}`,
+  },
+  menu: '도구 막대', keyboard: '키보드',
+  gone: '열려 있는 Chrome 창이 없습니다.', openChrome: 'Chrome 열기',
   insecure: '지금은 암호화되지 않은 연결입니다.', useHttps: 'HTTPS로 접속', connecting: '연결하는 중…', retry: '연결이 끊겼습니다. 다시 연결하는 중…',
   relay: '영상을 중계하는 서버(TURN)에 연결되지 않습니다. 이 네트워크가 막고 있거나 서버의 인터넷 연결에 문제가 있을 수 있습니다.',
   tunnel: '영상 연결이 되지 않습니다. Cloudflare 터널로 접속했다면 영상 중계를 설정해야 합니다. 서버에서 실행하세요: sudo remote-browser cloudflare',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
   user: 'Username', password: 'Password', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug info', logout: 'Log out',
-  apps: { preparing: 'Preparing', running: 'Running', active: 'On screen', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
+  apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'On screen', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
     wait: (n) => `Opening ${n}. The first time takes a few minutes to download. The screen switches when it is ready.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
   wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, blocked: (ip) => `This address (${ip}) is blocked after too many wrong logins. Unblock it on the server: sudo remote-browser unblock ${ip}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
@@ -30,6 +37,13 @@ const T = ko ? {
     gfxNote: { off: 'enable on the server with sudo remote-browser gpu on', nodevice: 'no usable Intel/AMD GPU', failed: 'GPU drawing failed, switched to CPU' },
     limited: 'Video resolution or frame rate lowered to match server speed', full: 'None',
   },
+  f: {
+    down: 'Download', save: 'Download again', drop: 'Delete', dropAsk: (n) => `Delete ${n} from the server without downloading it?`,
+    pick: 'The remote Chrome is waiting for a file.', pickDir: 'The remote Chrome is waiting for a folder.', choose: 'Choose files', chooseDir: 'Choose a folder', cancel: 'Cancel',
+    up: (n, p) => `Uploading ${n} ${n === 1 ? 'file' : 'files'}: ${p}%`, fail: 'The upload failed. Check your connection and try again.', space: 'The upload failed because the server is out of disk space.', bad: (n) => `This file cannot be uploaded because of its name: ${n}`,
+  },
+  menu: 'Toolbar', keyboard: 'Keyboard',
+  gone: 'No Chrome window is open.', openChrome: 'Open Chrome',
   insecure: 'This connection is not encrypted.', useHttps: 'Switch to HTTPS', connecting: 'Connecting…', retry: 'Connection lost. Reconnecting…',
   relay: 'Cannot reach the video relay (TURN). This network may block it, or the server may have lost its internet connection.',
   tunnel: 'Video cannot connect. If you came through a Cloudflare Tunnel, set up the video relay on the server: sudo remote-browser cloudflare',
@@ -46,7 +60,6 @@ async function boot() {
   let st;
   try { st = await (await fetch('api/status')).json(); } catch { setTimeout(boot, 2000); return; }
   $('b-logout').hidden = !st.auth;
-  $('b-apps').hidden = !st.apps;
   if (st.ok) return startScreen();
   active = false;
   screenEl.hidden = true;
@@ -157,15 +170,20 @@ async function negotiate(iceServers) {
 }
 
 async function onMessage(m) {
-  if (m.w) desk = { w: m.w, h: m.h };
+  if (m.w) { desk = { w: m.w, h: m.h }; fitKeyboard(); }
   if (m.t === 'answer' && pc) await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
   else if (m.t === 'ice') negotiate(m.servers || []);
   else if (m.t === 'error') setTimeout(() => send({ t: 'ice' }), 2000);
   else if (m.t === 'cursor') screenEl.style.cursor = m.img ? `url(data:image/png;base64,${m.img}) ${m.x} ${m.y}, default` : 'none';
   else if (m.t === 'clip') setClipboard(m.s);
-  else if (m.t === 'ime') { remoteIme = m.on; if (remoteIme) keys.classList.remove('floating'); }
-  else if (m.t === 'app') { document.title = m.id === 'chrome' ? 'Chrome' : 'Claude'; waitApp(null); }
+  else if (m.t === 'ime') { remoteIme = m.on; if (remoteIme) keys.classList.remove('floating'); remoteFocus(m.on); }
+  else if (m.t === 'gone') { chromeGone = m.on; showGone(); }
+  else if (m.t === 'app') { appId = m.id; showGone(); document.title = m.id === 'chrome' ? 'Chrome' : 'Claude'; waitApp(null); }
   else if (m.t === 'stat') server = m;
+  else if (m.t === 'file') gotFile(m);
+  else if (m.t === 'filedone') { const c = cards.get(m.id); if (c) { cards.delete(m.id); c.remove(); } }
+  else if (m.t === 'pick') askFiles(m);
+  else if (m.t === 'pickend') endPick(m.id);
 }
 
 async function play() {
@@ -223,17 +241,21 @@ let desk = null;
 function pos(e) {
   const bw = screenEl.clientWidth, bh = screenEl.clientHeight;
   const { w: vw, h: vh } = desk || { w: video.videoWidth || bw, h: video.videoHeight || bh };
+  const top = shift; // 모바일 키보드 때문에 밀어 올린 만큼
   const k = Math.min(bw / vw, bh / vh);
   const clamp = (v, max) => Math.max(0, Math.min(max - 1, Math.round(v)));
-  return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - (bh - vh * k) / 2) / k, vh) };
+  return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - top - (bh - vh * k) / 2) / k, vh) };
 }
-const onUI = (e) => e.target.closest('#bar, #unmute');
+const onUI = (e) => e.target.closest('#bar, #touch, #unmute, #files, #gone');
 screenEl.addEventListener('pointermove', (e) => { if (!onUI(e)) send({ t: 'm', ...pos(e) }); });
 screenEl.addEventListener('pointerdown', (e) => {
   flushClipboard();
+  setTouch(e.pointerType === 'touch');
   if (onUI(e)) return;
   e.preventDefault();
   unmute();
+  toggleBar(false);
+  tap = touch ? { x: e.clientX, y: e.clientY, moved: false } : null;
   screenEl.setPointerCapture(e.pointerId);
   // 한글 조합 중에 클릭하면 조합하던 글자를 먼저 확정한다.
   if (keys.classList.contains('composing')) keys.blur();
@@ -242,7 +264,11 @@ screenEl.addEventListener('pointerdown', (e) => {
   keys.focus({ preventScroll: true });
   send({ t: 'b', b: e.button, d: true, ...pos(e) });
 });
-screenEl.addEventListener('pointerup', (e) => { if (!onUI(e)) send({ t: 'b', b: e.button, d: false, ...pos(e) }); });
+screenEl.addEventListener('pointerup', (e) => {
+  if (onUI(e)) return;
+  send({ t: 'b', b: e.button, d: false, ...pos(e) });
+  if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) tapped(pos(e).y);
+});
 screenEl.addEventListener('pointercancel', () => send({ t: 'up' }));
 screenEl.addEventListener('contextmenu', (e) => e.preventDefault());
 let wx = 0, wy = 0;
@@ -253,6 +279,75 @@ screenEl.addEventListener('wheel', (e) => {
   const x = Math.trunc(wx / 90), y = Math.trunc(wy / 90);
   if (x || y) { wx -= x * 90; wy -= y * 90; send({ t: 'w', x, y }); }
 }, { passive: false });
+
+/* ---------- 터치 화면 ---------- */
+// 손가락으로 쓸 때는 원격 입력창을 눌렀을 때만 화면 키보드를 연다. 나머지 시간에는
+// inputmode=none으로 포커스만 두어 키보드가 가리지 않게 한다.
+const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (mac && navigator.maxTouchPoints > 1);
+const EMPTY = '    '; // 빈칸이 있어야 화면 키보드의 지우기를 알아챌 수 있다
+let touch = false, tap = null, tapTime = 0, tapY = 0, keyboard = false, kbTimer, shift = 0;
+function clearKeys() {
+  keys.value = typed = touch ? EMPTY : '';
+  if (touch) keys.setSelectionRange(EMPTY.length, EMPTY.length);
+}
+function setTouch(on) {
+  if (on === touch) return;
+  touch = on;
+  document.documentElement.classList.toggle('touch', on);
+  keys.inputMode = on ? 'none' : 'text';
+  keyboard = false;
+  clearKeys();
+  fitKeyboard();
+}
+function setKeyboard(on) {
+  clearTimeout(kbTimer);
+  keyboard = on;
+  $('b-keys').ariaPressed = String(on);
+  // 이미 포커스가 있으면 브라우저가 키보드를 다시 열지 않으므로 포커스를 옮겼다가 되돌린다.
+  keys.blur();
+  keys.inputMode = on ? 'text' : 'none';
+  clearKeys();
+  keys.focus({ preventScroll: true });
+}
+function tapped(y) {
+  tapY = y;
+  tapTime = Date.now();
+  clearTimeout(kbTimer);
+  if (!remoteIme) return; // 입력창을 눌렀다면 서버가 곧 알려 준다
+  // 이미 입력창에 있었다. iOS는 누른 순간에만 키보드를 열어 주고, 다른 곳은 입력창을 벗어났는지 기다려 본다.
+  if (ios) { if (!keyboard) setKeyboard(true); } else kbTimer = setTimeout(() => { if (remoteIme) setKeyboard(true); }, 300);
+}
+function remoteFocus(on) {
+  if (!touch) return;
+  clearTimeout(kbTimer);
+  if (on) { if (!keyboard && Date.now() - tapTime < 2000) setKeyboard(true); }
+  else if (keyboard) kbTimer = setTimeout(() => setKeyboard(false), 300); // 옆 입력창으로 옮기면 곧 다시 켜진다
+}
+// 키보드가 화면을 가리면 누른 자리가 보이게 원격 화면을 밀어 올린다. 원격 화면의 크기는 바꾸지 않는다.
+function fitKeyboard() {
+  const v = window.visualViewport;
+  if (!v || !screenEl.clientHeight) return;
+  const hidden = touch && v.scale < 1.05 ? Math.max(0, screenEl.clientHeight - v.height) : 0;
+  const open = hidden > 80;
+  const k = desk ? screenEl.clientHeight / desk.h : 1;
+  shift = open ? v.offsetTop - Math.min(hidden, Math.max(0, tapY * k + 70 - v.height)) : 0;
+  video.style.transform = shift ? `translateY(${shift}px)` : '';
+  screenEl.style.setProperty('--kb', open ? `${Math.max(0, hidden - v.offsetTop)}px` : '0px');
+}
+if (window.visualViewport) for (const t of ['resize', 'scroll']) visualViewport.addEventListener(t, fitKeyboard);
+
+function toggleBar(on) {
+  $('bar').classList.toggle('open', on);
+  $('b-menu').ariaExpanded = String(on);
+  if (!on) closeMenu();
+}
+$('b-menu').ariaLabel = T.menu;
+$('b-keys').ariaLabel = T.keyboard;
+$('b-menu').onclick = () => toggleBar(!$('bar').classList.contains('open'));
+// 누를 때 포커스가 단추로 넘어가면 키보드가 닫혔다가 다시 열린다.
+$('touch').addEventListener('pointerdown', (e) => e.preventDefault());
+$('touch').addEventListener('mousedown', (e) => e.preventDefault());
+$('b-keys').onclick = () => setKeyboard(!keyboard);
 
 /* ---------- 키보드 ---------- */
 const US = {
@@ -282,6 +377,8 @@ keys.addEventListener('keydown', (e) => {
   unmute();
   if (e.isComposing || e.keyCode === 229) return; // 입력기가 처리 중
   if (/^(HangulMode|HanjaMode|KanaMode|Lang\d|Convert|NonConvert|CapsLock|NumLock|AltGraph|Process|Dead)/.test(e.key) || e.code === 'Lang1' || e.code === 'Lang2') return;
+  // iPhone의 한글은 앞 글자를 지우고 다시 쓰는 식으로 조합하므로 입력 칸의 변화로 읽는다.
+  if (touch && ios && !e.ctrlKey && !e.metaKey && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter')) return;
   syncMods(e);
   const cmd = e.ctrlKey || (mac && e.metaKey);
   if (cmd && e.code === 'KeyV') return; // 아래 paste 이벤트에서 처리
@@ -304,7 +401,12 @@ function releaseAll() { if (down.size) { down.clear(); send({ t: 'up' }); } }
 window.addEventListener('blur', releaseAll);
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 keys.addEventListener('blur', () => setTimeout(() => {
-  if (active && document.hasFocus() && !$('bar').contains(document.activeElement)) keys.focus({ preventScroll: true });
+  if (touch && document.activeElement !== keys) { // 키보드의 '완료'를 눌러 닫았다. 다시 열리지 않게 한다
+    keyboard = false;
+    keys.inputMode = 'none';
+    $('b-keys').ariaPressed = 'false';
+  }
+  if (active && document.hasFocus() && !onUI({ target: document.activeElement })) keys.focus({ preventScroll: true });
 }, 0));
 
 // 한글은 내 컴퓨터의 입력기로 조합한다. 조합 중인 글자는 원격 입력창에 바로 보이고,
@@ -323,14 +425,28 @@ keys.addEventListener('compositionend', (e) => {
   keys.classList.remove('composing', 'floating');
   keys.style.width = '1px';
   send({ t: 'imc', s: e.data });
-  keys.value = '';
+  clearKeys();
 });
 keys.addEventListener('input', (e) => {
   if (e.isComposing) return;
+  if (touch) return typedOnGlass();
   if (e.inputType === 'insertText') text(e.data);
   else if (e.inputType === 'insertLineBreak') text('\n');
   keys.value = '';
 });
+
+// 화면 키보드는 어떤 키를 눌렀는지 알려 주지 않는 경우가 많아 입력 칸이 바뀐 만큼을 보낸다.
+let typed = '';
+function typedOnGlass() {
+  const was = [...typed], now = [...keys.value];
+  let n = 0;
+  while (n < was.length && n < now.length && was[n] === now[n]) n++;
+  for (let i = n; i < was.length; i++) { press('Backspace'); release('Backspace'); }
+  text(now.slice(n).join(''));
+  typed = keys.value;
+  // iPhone은 앞 글자를 보고 한글을 조합하므로 줄이 끝날 때까지 남겨 둔다.
+  if (!ios || typed.length < EMPTY.length || typed.endsWith('\n') || typed.length > 200) clearKeys();
+}
 
 /* ---------- 클립보드 ---------- */
 let pendingClip = null;
@@ -358,6 +474,14 @@ function flushClipboard() {
 }
 
 /* ---------- 앱 ---------- */
+// 창을 모두 닫거나 최소화하면 빈 화면만 남으므로 다시 여는 방법을 보여 준다.
+let chromeGone = false, appId = 'chrome', goneTimer;
+function showGone() {
+  clearTimeout(goneTimer);
+  if (chromeGone && appId === 'chrome') goneTimer = setTimeout(() => { $('gone').hidden = false; }, 1200);
+  else $('gone').hidden = true;
+}
+$('b-chrome').onclick = () => { act({ id: 'chrome' }, 'open'); keys.focus(); };
 const menu = $('apps');
 $('b-apps').textContent = 'Apps';
 function closeMenu() { menu.hidden = true; $('b-apps').ariaExpanded = 'false'; }
@@ -386,7 +510,7 @@ function waitApp(a) {
 async function openApp(a) {
   closeMenu();
   keys.focus();
-  if (a.active) return;
+  if (a.active && a.id !== 'chrome') return;
   if (a.id !== 'chrome') waitApp(a);
   if (!await act(a, 'open')) { waitApp(null); toast(T.apps.error(a.name), 8000); }
 }
@@ -399,7 +523,7 @@ $('b-apps').onclick = async () => {
     icon.src = `icons/${a.id}.png`;
     icon.alt = ''; // 이름이 바로 옆에 있다
     n.textContent = a.name;
-    s.textContent = a.active ? T.apps.active : a.id === 'chrome' ? '' : T.apps[a.state];
+    s.textContent = a.id === 'chrome' && a.state === 'stopped' ? T.apps.closed : a.active ? T.apps.active : a.id === 'chrome' ? '' : T.apps[a.state];
     b.className = 'open';
     b.ariaCurrent = String(a.active);
     b.append(icon, n, s);
@@ -420,6 +544,112 @@ $('b-apps').onclick = async () => {
 };
 $('bar').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { closeMenu(); $('b-apps').focus(); } });
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#apps, #b-apps')) closeMenu(); }, true);
+
+/* ---------- 파일 주고받기 ---------- */
+const cards = new Map();
+const sizeText = (n) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function button(text, onclick) { const b = el('button', text); b.onclick = onclick; return b; }
+
+// 서버에 다 받아진 파일을 이 브라우저의 다운로드로 넘긴다. 끝까지 받으면 서버가 알려 준다.
+function gotFile(m) {
+  if (cards.has(m.id)) return cards.get(m.id).save(); // 받다가 끊겼으니 다시 받는다
+  const url = `api/files/${m.id}`, card = el('div', '', 'card');
+  const save = () => { const a = el('a'); a.href = url; a.download = m.name; a.click(); };
+  const row = el('div', '', 'row');
+  row.append(button(T.f.save, () => { save(); keys.focus(); }), button(T.f.drop, async () => {
+    if (confirm(T.f.dropAsk(m.name))) await fetch(url, { method: 'DELETE' }).catch(() => {});
+    keys.focus();
+  }));
+  card.append(el('p', `${T.f.down}: ${m.name} (${sizeText(m.size)})`), row);
+  card.save = save;
+  cards.set(m.id, card);
+  $('files').append(card);
+  save();
+}
+
+const picks = new Map();
+function endPick(id) {
+  const p = picks.get(id);
+  if (!p) return;
+  picks.delete(id);
+  p.stop = true;
+  if (p.xhr) p.xhr.abort();
+  p.card.remove();
+  keys.focus();
+}
+const answer = (id, body) => fetch(`api/uploads/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+function cancelPick(id) { answer(id, { ok: false }).catch(() => {}); endPick(id); }
+
+// 원격 Chrome의 파일 선택을 이 컴퓨터의 파일 선택 창으로 대신한다.
+function askFiles(m) {
+  if (picks.has(m.id)) return;
+  const input = el('input'), card = el('div', '', 'card ask'), row = el('div', '', 'row');
+  const p = { card, xhr: null, stop: false };
+  input.type = 'file';
+  input.hidden = true;
+  input.multiple = m.multiple;
+  input.webkitdirectory = m.dir;
+  if (m.accept && !m.dir) input.accept = m.accept;
+  input.onchange = () => { if (input.files.length) upload(m, p, [...input.files]); };
+  input.oncancel = () => cancelPick(m.id);
+  const choose = button(m.dir ? T.f.chooseDir : T.f.choose, () => input.click());
+  row.append(choose, button(T.f.cancel, () => cancelPick(m.id)));
+  card.append(el('p', m.dir ? T.f.pickDir : T.f.pick), row, input);
+  picks.set(m.id, p);
+  $('files').append(card);
+  // 방금 클릭했다면 바로 창이 열린다. 브라우저가 막으면 버튼을 눌러야 한다.
+  if (!navigator.userActivation || navigator.userActivation.isActive) input.click();
+  choose.focus();
+}
+
+const CHUNK = 8 * 2 ** 20;
+function putChunk(p, url, blob, onprogress) {
+  return new Promise((done) => {
+    const x = p.xhr = new XMLHttpRequest();
+    x.open('PUT', url);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => onprogress(e.loaded);
+    x.onloadend = () => done(x.status);
+    x.send(blob);
+  });
+}
+async function upload(m, p, files) {
+  const total = files.reduce((n, f) => n + f.size, 0), bar = el('progress'), text = el('p');
+  const show = (n) => { bar.value = total ? n / total : 1; text.textContent = T.f.up(files.length, Math.floor(bar.value * 100)); };
+  p.card.replaceChildren(text, bar, button(T.f.cancel, () => cancelPick(m.id)));
+  let sent = 0;
+  show(0);
+  const fail = (t) => { cancelPick(m.id); toast(t, 10000); };
+  for (const [i, f] of files.entries()) {
+    const name = m.dir ? f.webkitRelativePath : f.name;
+    let off = 0;
+    do {
+      const blob = f.slice(off, off + CHUNK), url = `api/uploads/${m.id}?i=${i}&off=${off}&name=${encodeURIComponent(name)}`;
+      let code = 0;
+      // 잠깐 끊겨도 이어서 보낸다.
+      for (let tries = 0; tries < 6 && !p.stop; tries++) {
+        if (tries) await new Promise((r) => setTimeout(r, 1000 * tries));
+        code = await putChunk(p, url, blob, (n) => show(sent + Math.min(n, blob.size)));
+        if (code >= 200 && code < 500 || code === 507) break;
+      }
+      if (p.stop) return;
+      if (code !== 200) return fail(code === 507 ? T.f.space : code === 400 ? T.f.bad(name) : T.f.fail);
+      off += blob.size;
+      sent += blob.size;
+      show(sent);
+    } while (off < f.size);
+  }
+  const r = await answer(m.id, { ok: true, size: total }).catch(() => null);
+  if (p.stop) return;
+  if (r && r.ok) endPick(m.id);
+  else fail(T.f.fail);
+}
 
 /* ---------- 도구 막대와 연결 정보 ---------- */
 $('b-full').onclick = async () => {
@@ -507,4 +737,5 @@ setInterval(async () => {
   last = v;
 }, 1000);
 
+if (matchMedia('(pointer: coarse)').matches) setTouch(true);
 boot();

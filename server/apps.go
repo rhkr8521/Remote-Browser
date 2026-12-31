@@ -245,9 +245,8 @@ func (s *Server) listenOpen() {
 			if ok && app {
 				ok = s.openApp(link) == nil
 			} else if ok {
-				if ok = s.desktop.open(link); ok {
-					s.show(s.desktop.screen)
-				}
+				s.desktop.openChrome(link)
+				s.show(s.desktop.screen)
 			}
 			if ok {
 				c.Write([]byte("ok\n"))
@@ -256,20 +255,6 @@ func (s *Server) listenOpen() {
 			}
 		}()
 	}
-}
-
-// open은 이미 떠 있는 Chrome에 새 탭을 연다.
-func (d *Desktop) open(link string) bool {
-	if d.pid("Chrome") == 0 {
-		return false
-	}
-	cmd := exec.Command("google-chrome-stable", "--user-data-dir="+d.profile(), link)
-	cmd.Env = d.screen.env()
-	if cmd.Start() != nil {
-		return false
-	}
-	go cmd.Wait()
-	return true
 }
 
 // openApp은 앱을 띄운다. 화면은 앱의 창이 나타난 뒤에 넘어간다(onWindows).
@@ -304,6 +289,8 @@ func (s *Server) openApp(link string) error {
 func (s *Server) onWindows(sc *Screen, visible bool) {
 	sc.visible.Store(visible)
 	if sc == s.desktop.screen {
+		s.chromeGone.Store(!visible)
+		s.broadcast(map[string]any{"t": "gone", "on": !visible})
 		return
 	}
 	if !visible {
@@ -364,20 +351,32 @@ type appInfo struct {
 }
 
 func (s *Server) listApps(w http.ResponseWriter, _ *http.Request) {
-	state, err := askHost("GET", "/state", "")
-	if err != nil {
-		state = "failed"
-	}
 	now := s.screen.Load().id
-	reply(w, 200, []appInfo{{"chrome", "Chrome", "running", now == "chrome"}, {"claude", "Claude", state, now == "claude"}})
+	list := []appInfo{{"chrome", "Chrome", "running", now == "chrome"}}
+	if s.chromeGone.Load() {
+		list[0].State = "stopped"
+	}
+	if s.cfg.Apps {
+		state, err := askHost("GET", "/state", "")
+		if err != nil {
+			state = "failed"
+		}
+		list = append(list, appInfo{"claude", "Claude", state, now == "claude"})
+	}
+	reply(w, 200, list)
 }
 
 func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 	var err error
+	if r.PathValue("id") != "chrome" && !s.cfg.Apps {
+		http.NotFound(w, r)
+		return
+	}
 	switch r.PathValue("id") + " " + r.PathValue("action") {
 	case "chrome open":
 		s.wantApp.Store(false)
 		s.show(s.desktop.screen)
+		go s.desktop.openChrome("")
 	case "claude open":
 		err = s.openApp("")
 	case "claude stop":
@@ -394,11 +393,11 @@ func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, map[string]any{"ok": true})
 }
 
-// appRoute는 앱 기능이 켜져 있고 로그인한 사용자만 통과시킨다.
-func (s *Server) appRoute(next http.HandlerFunc) http.HandlerFunc {
+// guard는 기능이 켜져 있고(nil이면 항상) 로그인한 사용자만 통과시킨다.
+func (s *Server) guard(on *bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case !s.cfg.Apps:
+		case on != nil && !*on:
 			http.NotFound(w, r)
 		case !s.auth.ok(r):
 			reply(w, 401, map[string]any{"error": "login"})
