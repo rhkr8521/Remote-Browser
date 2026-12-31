@@ -9,9 +9,9 @@ RUN gcc -O2 -Wall -shared -fPIC -o /rb-shm.so /ime/rb-shm.c
 RUN apt-get update && apt-get install -y --no-install-recommends locales && rm -rf /var/lib/apt/lists/* && localedef -i ko_KR -f UTF-8 /ko_KR.utf8
 RUN gcc -O2 -Wall -Wno-unused-parameter -shared -fPIC -o /im-rb.so /ime/im-rb.c $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0)
 # Wine으로 실행하는 앱에 글자를 넣는 Windows용 도우미 (x64만)
-COPY ime/rb-type.c /ime/
+COPY ime/rb-type.c ime/rb-files.c /ime/
 RUN mkdir /wine; if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 && rm -rf /var/lib/apt/lists/* && \
-    x86_64-w64-mingw32-gcc -O2 -Wall -s -o /wine/rb-type.exe /ime/rb-type.c; fi
+    for f in rb-type rb-files; do x86_64-w64-mingw32-gcc -O2 -Wall -s -o /wine/$f.exe /ime/$f.c || exit 1; done; fi
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
@@ -71,6 +71,10 @@ COPY docker/run-claude.sh /usr/local/bin/run-claude
 COPY docker/claude-desktop.sh /usr/local/bin/claude-desktop
 COPY docker/kakaotalk.sh /usr/local/bin/kakaotalk
 COPY docker/wine-slim.py docker/wine-emoji.py /usr/local/lib/remote-browser/
+# Claude의 파일 선택을 사용자의 브라우저로 넘기는 포털
+COPY docker/files.portal /usr/share/xdg-desktop-portal/portals/remote-browser.portal
+COPY docker/files.service /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.remotebrowser.service
+COPY docker/portals.conf /etc/xdg/xdg-desktop-portal/portals.conf
 COPY docker/xdg-open.sh /usr/local/bin/xdg-open
 COPY docker/entrypoint.sh /entrypoint.sh
 COPY --from=build /ko_KR.utf8 /usr/lib/locale/ko_KR.utf8

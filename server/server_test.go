@@ -527,7 +527,7 @@ func fileServer(t *testing.T) (*Files, *Client, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.files = f
+	s.files = []*Files{f}
 	c := &Client{srv: s, send: make(chan any, 16), done: make(chan struct{})}
 	s.clients[c] = struct{}{}
 	a.sessions["tok"] = session{ownerUID, time.Now().Add(time.Hour)}
@@ -636,7 +636,7 @@ func TestUpload(t *testing.T) {
 	answered := 0
 	ask := func(multiple, dir bool) string {
 		got = nil
-		f.ask(multiple, dir, []string{".png"}, func(p []string) { got = p; answered++ })
+		f.ask(multiple, dir, []string{".png"}, func(p []string, _ bool) { got = p; answered++ })
 		return "/api/uploads/" + next(c)["id"].(string)
 	}
 	u := ask(true, false)

@@ -80,6 +80,14 @@ jobs:
           # 다운로드 폴더와, 파일 선택을 가로채는 버스가 준비됐는지 확인한다.
           docker exec rb-test grep -q '/run/rb/${user_name}/down' /etc/opt/chrome/policies/managed/files.json || fail "다운로드 폴더가 설정되지 않음"
           docker exec -u 64001 rb-test dbus-send --bus=unix:path=/run/rb/open64001/files.bus --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Properties.Get string:org.freedesktop.portal.FileChooser string:version || fail "파일 선택을 가로채지 못함"
+          for a in claude:dev kakao:kakao; do
+            [ "${{ matrix.arch }}" = amd64 ] || [ $a = claude:dev ] || continue
+            docker exec -u "${a#*:}" rb-test sh -c "test -w /data/transfer/${a%:*}/save && test -r /data/transfer/${a%:*}/up && test -S /run/rb-open/${a%:*}/files.sock" || fail "$a 의 파일 폴더가 준비되지 않음"
+            if docker exec -u "${a#*:}" rb-test test -w "/data/transfer/${a%:*}/up"; then fail "$a 가 올린 파일을 바꿀 수 있음"; fi
+            if docker exec -u 64001 rb-test ls "/data/transfer/${a%:*}"; then fail "Chrome이 $a 의 파일을 볼 수 있음"; fi
+          done
+          # Claude의 파일 선택은 서버로 넘어가고, 묻는 사람이 없으면 취소된다.
+          docker exec rb-test grep -q 'FileChooser=remote-browser' /etc/xdg/xdg-desktop-portal/portals.conf || fail "Claude의 파일 선택이 연결되지 않음"
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/files/x)" = 401 || fail "로그인 없이 파일을 받을 수 있음"
           # Chrome(64001)은 화면을 맡는 프로그램(63001)과 분리돼 앱 화면의 키, 접속자 통로, 남의 화면 메모리에 닿지 못해야 한다.
           docker exec rb-test pgrep -u 64001 -f type=renderer >/dev/null || fail "Chrome이 정해진 사용자로 실행되지 않음"

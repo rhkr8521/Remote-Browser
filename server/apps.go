@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -269,6 +270,15 @@ func runAppHost(id string) {
 	}
 	h := &appHost{app: app, state: "stopped"}
 	mux := http.NewServeMux()
+	if root := os.Getenv("RB_FILES"); root != "" {
+		go newSaver(app, root, os.Getenv("HOME")).run()
+		mux.HandleFunc("POST /sent", func(_ http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+			if name := string(b); name != "" && name == filepath.Base(name) {
+				markSent(filepath.Join(root, "down", name))
+			}
+		})
+	}
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, h.get()) })
 	mux.HandleFunc("POST /open", func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))

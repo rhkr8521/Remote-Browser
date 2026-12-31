@@ -4,6 +4,7 @@
 # 번호로 따로 실행한다(server/supervise.go).
 set -e
 export LOG_LANG="${LOG_LANG:-${BROWSER_LANG:-ko}}"
+off() { case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in 0 | false | off | no) return 0 ;; esac; return 1; }
 t() { case "${LOG_LANG:-ko}" in ko*) echo "$1" ;; *) echo "$2" ;; esac; }
 # 다시 시작한 컨테이너에 앱 사용자가 만들어 둔 파일이 남아 있을 수 있어 새로 만든다.
 [ "$(id -u)" != 0 ] || rm -rf /tmp/chrome-apt /tmp/runtime-app /tmp/runtime-dev /tmp/runtime-kakao
@@ -46,10 +47,21 @@ run_app() {
   # 소켓은 상대쪽 그룹만 접속할 수 있다.
   install -d -o "$u" -g "$screen" -m 2710 "/run/rb-apps/$id"
   install -d -o "$screen" -g "$g" -m 2710 "/run/rb-open/$id"
+  # 사용자의 브라우저와 파일을 주고받는 폴더 (server/appfiles.go)
+  files=
+  if ! off "${FILES:-on}"; then
+    files=$DATA_DIR/transfer/$id
+    install -d -m 711 "$DATA_DIR/transfer"
+    install -d -g "$g" -m 750 "$files"
+    rm -rf "$files/up"
+    install -d -o "$u" -g "$g" -m 2770 "$files/down"
+    install -d -o "$u" -g "$g" -m 2750 "$files/save"
+    install -d -o "$screen" -g "$g" -m 2750 "$files/up"
+  fi
   # 비밀번호 같은 설정이 넘어가지 않게 환경 변수는 필요한 것만 준다.
   # shellcheck disable=SC2016,SC2086
   setpriv --reuid="$u" --regid="$g" $app_groups --inh-caps=-all --bounding-set=-all --no-new-privs \
-    env -i -C "$home" HOME="$home" USER="$user" LOGNAME="$user" SHELL=/bin/bash APP_ID="$id" \
+    env -i -C "$home" HOME="$home" USER="$user" LOGNAME="$user" SHELL=/bin/bash APP_ID="$id" RB_FILES="$files" \
     PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
     LANGUAGE="${BROWSER_LANG:-ko}" DISPLAY="$display" XAUTHORITY="/run/rb-open/$id/Xauthority" XDG_RUNTIME_DIR="/tmp/runtime-$user" \
     BROWSER=xdg-open DEBUG="${DEBUG:-}" LOG_LANG="$LOG_LANG" \
@@ -107,7 +119,6 @@ start_apps() {
 }
 # 다운로드한 파일을 사용자의 브라우저로 보낼 수 있게 정해진 폴더에 저장하게 한다.
 files_policy=/etc/opt/chrome/policies/managed/files.json
-off() { case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in 0 | false | off | no) return 0 ;; esac; return 1; }
 # 앱은 명령을 실행할 수 있으므로 로그인을 끄면 함께 끈다.
 unset APPS_READY
 if [ $# -eq 0 ] && ! off "${APPS:-on}" && ! off "${AUTH:-on}"; then start_apps; fi

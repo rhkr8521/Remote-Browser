@@ -31,7 +31,7 @@ type Server struct {
 	launch  sync.Once // Chrome은 추가한 계정에서는 처음 접속할 때 켠다
 	stream  *Streamer
 	desktop *Desktop
-	files   *Files                 // 파일 주고받기를 껐으면 nil
+	files   []*Files               // Chrome과 앱마다 하나. 파일 주고받기를 껐으면 비어 있다
 	screen  atomic.Pointer[Screen] // 지금 보내는 화면. 바꿀 때는 resize를 잡는다
 
 	appMu   sync.Mutex
@@ -97,6 +97,9 @@ func main() {
 	if len(os.Args) > 2 && os.Args[1] == "apps" {
 		runAppHost(os.Args[2])
 	}
+	if len(os.Args) > 1 && os.Args[1] == "app-portal" {
+		log.Fatal(runAppPortal(findApp(os.Getenv("APP_ID"))))
+	}
 	if len(os.Args) > 2 && os.Args[1] == "open" {
 		if err := openLink(os.Args[2]); err != nil {
 			log.Fatal(err)
@@ -161,14 +164,22 @@ func runWorker() {
 	stream.start()
 	go s.monitor()
 	if cfg.Files {
-		if s.files, err = newFiles(s, filepath.Join(cfg.DataDir, "transfer"), func(name string) { desktop.chrome.ask("POST", "/sent", name) }); err == nil {
-			err = startPortal(desktop, s.files)
+		root := filepath.Join(cfg.DataDir, "transfer")
+		f, err := newFiles(s, root, func(name string) { desktop.chrome.ask("POST", "/sent", name) })
+		if err == nil {
+			s.files = append(s.files, f)
+			go f.run()
+			err = startPortal(desktop, f)
 		}
 		if err != nil {
 			log.Printf(tr("파일 올리기를 켤 수 없습니다: %v", "Could not enable file uploads: %v"), err)
 		}
-		if s.files != nil {
-			go s.files.run()
+		if cfg.Apps {
+			for _, a := range appDefs {
+				if err := s.startAppFiles(a, root); err != nil {
+					log.Printf(tr("%s의 파일 주고받기를 켤 수 없습니다: %v", "Could not enable file transfers for %s: %v"), a.name, err)
+				}
+			}
 		}
 	}
 	if uid == ownerUID {
@@ -231,11 +242,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /ws", s.serveWS)
 	mux.HandleFunc("GET /api/apps", s.listApps)
 	mux.HandleFunc("POST /api/apps/{id}/{action}", s.appAction)
-	if f := s.files; f != nil {
-		mux.HandleFunc("GET /api/files/{id}", f.get)
-		mux.HandleFunc("DELETE /api/files/{id}", f.discard)
-		mux.HandleFunc("PUT /api/uploads/{id}", f.put)
-		mux.HandleFunc("POST /api/uploads/{id}", f.end)
+	if len(s.files) > 0 {
+		mux.HandleFunc("GET /api/files/{id}", s.fileRoute((*Files).get))
+		mux.HandleFunc("DELETE /api/files/{id}", s.fileRoute((*Files).discard))
+		mux.HandleFunc("PUT /api/uploads/{id}", s.fileRoute((*Files).put))
+		mux.HandleFunc("POST /api/uploads/{id}", s.fileRoute((*Files).end))
 	}
 	return mux
 }

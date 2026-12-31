@@ -7,7 +7,7 @@ const T = ko ? {
   blockedTitle: '이 주소는 차단됐습니다', blockedSub: (ip) => `로그인을 5번 틀려 ${ip}에서는 로그인할 수 없습니다.`, lockedTitle: '이 계정은 잠겼습니다', lockedSub: '인증 번호를 여러 번 틀려 로그인할 수 없습니다.', again: '다시 시도',
   unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
   apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
-    wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, hidden: (n) => `숨은 창이 있습니다. 메뉴에서 ${n}을 누르면 모두 나옵니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
+    wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, hidden: '숨은 창이 있습니다. 여기를 눌러 주세요.', error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
   wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, wrongCode: (n) => `인증 번호가 맞지 않습니다. 앱에 새로 나온 번호를 넣으세요.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: '화면 그리기', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
@@ -18,7 +18,7 @@ const T = ko ? {
   },
   f: {
     down: '내려받기', save: '다시 받기', drop: '지우기', dropAsk: (n) => `${n} 파일을 받지 않고 서버에서 지울까요?`,
-    pick: '원격 Chrome이 파일을 기다립니다.', pickDir: '원격 Chrome이 폴더를 기다립니다.', choose: '파일 고르기', chooseDir: '폴더 고르기', cancel: '취소',
+    pick: '원격 Chrome이 파일을 기다립니다.', pickApp: (a) => `${a}에서 보낼 파일을 골라 주세요.`, here: '서버 파일', pickDir: '원격 Chrome이 폴더를 기다립니다.', choose: '파일 고르기', chooseDir: '폴더 고르기', cancel: '취소',
     up: (n, p) => `파일 ${n}개 올리는 중 ${p}%`, fail: '파일을 올리지 못했습니다. 연결을 확인하고 다시 시도하세요.', space: '서버의 디스크 공간이 부족해 파일을 올리지 못했습니다.', bad: (n) => `이름 때문에 올릴 수 없는 파일입니다: ${n}`,
   },
   names: { chrome: 'Chrome', claude: 'Claude', kakao: '카카오톡' },
@@ -33,7 +33,7 @@ const T = ko ? {
   blockedTitle: 'This address is blocked', blockedSub: (ip) => `You cannot log in from ${ip} after 5 wrong tries.`, lockedTitle: 'This account is locked', lockedSub: 'You cannot log in after too many wrong codes.', again: 'Try again',
   unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
   apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'Viewing', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
-    wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, hidden: (n) => `Some windows are hidden. Choose ${n} in the menu to show them all.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
+    wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, hidden: 'Some windows are hidden. Click here to show them.', error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
   wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, wrongCode: (n) => `That code is not correct. Enter the newest code from your app.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Drawing', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
@@ -44,7 +44,7 @@ const T = ko ? {
   },
   f: {
     down: 'Download', save: 'Download again', drop: 'Delete', dropAsk: (n) => `Delete ${n} from the server without downloading it?`,
-    pick: 'The remote Chrome is waiting for a file.', pickDir: 'The remote Chrome is waiting for a folder.', choose: 'Choose files', chooseDir: 'Choose a folder', cancel: 'Cancel',
+    pick: 'The remote Chrome is waiting for a file.', pickApp: (a) => `Choose files for ${a}.`, here: 'Server files', pickDir: 'The remote Chrome is waiting for a folder.', choose: 'Choose files', chooseDir: 'Choose a folder', cancel: 'Cancel',
     up: (n, p) => `Uploading ${n} ${n === 1 ? 'file' : 'files'}: ${p}%`, fail: 'The upload failed. Check your connection and try again.', space: 'The upload failed because the server is out of disk space.', bad: (n) => `This file cannot be uploaded because of its name: ${n}`,
   },
   names: { chrome: 'Chrome', claude: 'Claude', kakao: 'KakaoTalk' },
@@ -332,7 +332,7 @@ function pos(e) {
   const clamp = (v, max) => Math.max(0, Math.min(max - 1, Math.round(v)));
   return { x: clamp((e.clientX - (bw - vw * k) / 2) / k, vw), y: clamp((e.clientY - top - (bh - vh * k) / 2) / k, vh) };
 }
-const onUI = (e) => e.target.closest('#bar, #b-menu, #unmute, #files, #gone');
+const onUI = (e) => e.target.closest('#bar, #b-menu, #unmute, #files, #gone, #toast');
 screenEl.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch') fingerMove(e);
   else { nearCorner(e); if (!onUI(e)) send({ t: 'm', ...pos(e) }); }
@@ -682,9 +682,9 @@ async function getApps() {
 }
 const act = (a, what) => fetch(`api/apps/${a.id}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scale: devicePixelRatio }) }).then((r) => r.ok, () => false);
 let toastTimer, waitTimer;
-function toast(t, ms) {
+function toast(t, ms, onclick) { // onclick을 주면 누를 수 있는 안내가 된다
   clearTimeout(toastTimer);
-  $('toast').textContent = t;
+  $('toast').replaceChildren(onclick ? button(t, () => { toast(''); onclick(); }) : t);
   if (ms) toastTimer = setTimeout(() => toast(''), ms);
 }
 // 앱의 창이 나타나면 서버가 화면을 바꾸고 알려 준다. 그때까지 상태를 보여 준다.
@@ -692,7 +692,7 @@ let hiddenAt = -1e9;
 function hiddenWindows(id) { // 최소화하거나 덮여서 안 보이는 창이 생겼다. 자주 알리면 거슬린다
   if (performance.now() - hiddenAt < 60000 || $('toast').textContent) return;
   hiddenAt = performance.now();
-  toast(T.apps.hidden(T.names[id]), 6000);
+  toast(T.apps.hidden, 10000, () => openApp({ id, name: T.names[id], active: true }));
 }
 function waitApp(a) {
   clearInterval(waitTimer);
@@ -791,8 +791,10 @@ function askFiles(m) {
   input.onchange = () => { if (input.files.length) upload(m, p, [...input.files]); };
   input.oncancel = () => cancelPick(m.id);
   const choose = button(m.dir ? T.f.chooseDir : T.f.choose, () => input.click());
-  row.append(choose, button(T.f.cancel, () => cancelPick(m.id)));
-  card.append(el('p', m.dir ? T.f.pickDir : T.f.pick), row, input);
+  row.append(choose);
+  if (m.app) row.append(button(T.f.here, () => { answer(m.id, { here: true }).catch(() => {}); endPick(m.id); })); // 앱의 창이 다시 나온다
+  row.append(button(T.f.cancel, () => cancelPick(m.id)));
+  card.append(el('p', m.dir ? T.f.pickDir : m.app ? T.f.pickApp(m.app) : T.f.pick), row, input);
   picks.set(m.id, p);
   $('files').append(card);
   // 방금 클릭했다면 바로 창이 열린다. 브라우저가 막으면 버튼을 눌러야 한다.

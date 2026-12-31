@@ -129,6 +129,12 @@ run() {
   main=$!
   # 한글처럼 키보드에 없는 글자는 도우미가 넣는다.
   while :; do socat "UNIX-CONNECT:/run/rb-open/$APP_ID/im.sock" "EXEC:$wine /usr/lib/remote-browser/rb-type.exe" 2>/dev/null || true; sleep 1; done &
+  # 파일 선택 창은 도우미가 사용자의 브라우저에서 고르게 넘긴다.
+  # Wine은 상위 폴더의 목록을 모두 볼 수 있어야 파일을 찾으므로 C:\files로 바로 이어 준다.
+  if [ -n "${RB_FILES:-}" ]; then
+    ln -sfn "$RB_FILES" "$WINEPREFIX/drive_c/files"
+    while :; do socat "UNIX-CONNECT:/run/rb-open/$APP_ID/files.sock" "EXEC:$wine /usr/lib/remote-browser/rb-files.exe" 2>/dev/null || true; sleep 1; done &
+  fi
   code=0
   wait "$main" || code=$?
   # 스스로 업데이트할 때는 다른 프로그램으로 바뀌었다가 다시 켜진다.

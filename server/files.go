@@ -36,6 +36,7 @@ const (
 
 type Files struct {
 	srv      *Server
+	app      *appDef // nil이면 Chrome
 	down, up string
 	mark     func(name string) // 다시 시작해도 또 보내지 않게 표시한다. 파일의 주인은 Chrome 쪽이다
 
@@ -65,8 +66,14 @@ type pick struct {
 	touched  time.Time
 	paths    []string // 받은 순서
 	sizes    map[string]int64
-	answer   func(paths []string) // nil이면 취소
+	answer   answerFunc
+	flat     bool           // 고른 파일을 한 폴더에 모은다(앱)
+	names    map[int]string // flat일 때 몇 번째 파일을 어떤 이름으로 받는지
+	from     string         // 파일을 기다리는 앱의 이름. Chrome이면 비어 있다
 }
+
+// answerFunc는 고른 파일을 받는다. 없으면 취소이고, here면 서버에 있는 파일을 앱의 창에서 고르겠다는 뜻이다.
+type answerFunc func(paths []string, here bool)
 
 func newFiles(s *Server, root string, mark func(string)) (*Files, error) {
 	f := &Files{srv: s, down: filepath.Join(root, "down"), up: filepath.Join(root, "up"), mark: mark, seen: map[string]*download{}, picks: map[string]*pick{}}
@@ -171,6 +178,25 @@ func (f *Files) scan(now time.Time) {
 	}
 }
 
+// fileRoute는 번호로 Chrome과 앱 중 어느 쪽의 파일인지 찾는다.
+func (s *Server) fileRoute(h func(*Files, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		for _, f := range s.files {
+			if f.has(r.PathValue("id")) {
+				h(f, w, r)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}
+}
+
+func (f *Files) has(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.picks[id] != nil || f.byID(id) != nil
+}
+
 func (f *Files) byID(id string) *download {
 	for _, d := range f.seen {
 		if d.id != "" && d.id == id {
@@ -264,12 +290,15 @@ func fileSize(n int64) string {
 /* ---------- 올리기 ---------- */
 
 // ask는 마지막으로 조작한 사람에게 파일을 고르게 한다.
-func (f *Files) ask(multiple, dir bool, accept []string, answer func([]string)) *pick {
+func (f *Files) ask(multiple, dir bool, accept []string, answer answerFunc) *pick {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := &pick{id: newID(), to: f.srv.lastUser(), multiple: multiple, dir: dir, accept: strings.Join(accept, ","), touched: time.Now(), sizes: map[string]int64{}, answer: answer}
+	if f.app != nil {
+		p.flat, p.names, p.from = true, map[int]string{}, f.app.name
+	}
 	if p.to == nil {
-		answer(nil)
+		answer(nil, false)
 		return nil
 	}
 	f.picks[p.id] = p
@@ -278,7 +307,7 @@ func (f *Files) ask(multiple, dir bool, accept []string, answer func([]string)) 
 }
 
 func (p *pick) message() map[string]any {
-	return map[string]any{"t": "pick", "id": p.id, "multiple": p.multiple, "dir": p.dir, "accept": p.accept}
+	return map[string]any{"t": "pick", "id": p.id, "multiple": p.multiple, "dir": p.dir, "accept": p.accept, "app": p.from}
 }
 
 // finish는 f.mu를 잡고 부른다.
@@ -291,7 +320,7 @@ func (f *Files) finish(p *pick, paths []string) {
 		os.RemoveAll(filepath.Join(f.up, p.id))
 	}
 	f.srv.broadcast(map[string]any{"t": "pickend", "id": p.id}) // 그사이 다시 접속했을 수 있다
-	p.answer(paths)
+	p.answer(paths, false)
 }
 
 func (f *Files) cancel(p *pick) {
@@ -316,7 +345,37 @@ func uploadPath(p *pick, name string, index int) (string, bool) {
 	if p.dir {
 		return filepath.Join(p.id, clean), len(parts) > 1
 	}
+	if p.flat {
+		return filepath.Join(p.id, p.flatName(clean, index)), len(parts) == 1 && index >= 0 && (index == 0 || p.multiple)
+	}
 	return filepath.Join(p.id, strconv.Itoa(index), clean), len(parts) == 1 && index >= 0 && (index == 0 || p.multiple)
+}
+
+var badAppName = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]`)
+
+// flatName은 한 폴더에 모아도 겹치지 않고 Windows에서도 쓸 수 있는 이름을 정한다.
+func (p *pick) flatName(name string, index int) string {
+	if n, ok := p.names[index]; ok {
+		return n
+	}
+	name = strings.TrimRight(badAppName.ReplaceAllString(name, "_"), ". ")
+	if name == "" {
+		name = "file"
+	}
+	ext := filepath.Ext(name)
+	out := name
+	for i := 1; ; i++ {
+		used := false
+		for _, n := range p.names {
+			used = used || strings.EqualFold(n, out)
+		}
+		if !used {
+			break
+		}
+		out = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), i, ext)
+	}
+	p.names[index] = out
+	return out
 }
 
 func (f *Files) put(w http.ResponseWriter, r *http.Request) {
@@ -393,6 +452,7 @@ func (f *Files) write(file string, off int64, body io.Reader) (int64, error) {
 func (f *Files) end(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		OK   bool  `json:"ok"`
+		Here bool  `json:"here"` // 서버에 있는 파일을 앱의 창에서 고른다
 		Size int64 `json:"size"`
 	}
 	json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&b)
@@ -402,6 +462,10 @@ func (f *Files) end(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if b.Here && f.app != nil {
+		answer := p.answer
+		p.answer = func([]string, bool) { answer(nil, true) }
 	}
 	if !b.OK || len(p.paths) == 0 {
 		f.finish(p, nil)
@@ -438,6 +502,14 @@ var badName = regexp.MustCompile(`[/\x00-\x1f]`)
 
 // saveName은 "다른 이름으로 저장"에 쓸 겹치지 않는 이름을 정한다.
 func (f *Files) saveName(name string) string {
+	if f.app != nil { // 앱은 다 저장할 때까지 옆 폴더에 둔다(appfiles.go)
+		return freeName(name, filepath.Join(filepath.Dir(f.down), "save"), f.down)
+	}
+	return freeName(name, f.down)
+}
+
+// freeName은 여러 폴더 어디에도 없는 이름을 골라 첫 번째 폴더의 경로로 돌려준다.
+func freeName(name string, dirs ...string) string {
 	name = strings.TrimLeft(badName.ReplaceAllString(name, "_"), ".")
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
@@ -453,8 +525,8 @@ func (f *Files) saveName(name string) string {
 		if i > 0 {
 			out = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 		}
-		if _, err := os.Lstat(filepath.Join(f.down, out)); err != nil {
-			return filepath.Join(f.down, out)
+		if !slices.ContainsFunc(dirs, func(d string) bool { _, err := os.Lstat(filepath.Join(d, out)); return err == nil }) {
+			return filepath.Join(dirs[0], out)
 		}
 	}
 }

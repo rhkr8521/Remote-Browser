@@ -165,7 +165,7 @@ func (p *portal) OpenFile(sender dbus.Sender, _, _ string, o map[string]dbus.Var
 	p.mu.Unlock()
 	conn.Export(portalReq{p, req}, req, portalRequest)
 	k := p.files.ask(option[bool](o, "multiple"), option[bool](o, "directory"), acceptList(option[[]portalFilter](o, "filters")),
-		func(paths []string) { p.respond(conn, req, paths, nil) })
+		func(paths []string, _ bool) { p.respond(conn, req, paths, nil) })
 	if k != nil {
 		p.mu.Lock()
 		p.open[req] = k
