@@ -1,2 +1,2 @@
 #!/bin/sh
-exec "$DATA_DIR/chrome/google-chrome" "$@"
+exec "${CHROME_DIR:-$DATA_DIR/chrome}/google-chrome" "$@"

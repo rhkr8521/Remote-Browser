@@ -5,7 +5,6 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -27,8 +26,8 @@ var webFiles embed.FS
 
 type Server struct {
 	cfg     *Config
-	auth    *Auth
-	relay   *Relay
+	media   *packetConn
+	launch  sync.Once // Chrome은 추가한 계정에서는 처음 접속할 때 켠다
 	stream  *Streamer
 	desktop *Desktop
 	files   *Files                 // 파일 주고받기를 껐으면 nil
@@ -66,9 +65,8 @@ type Client struct {
 	peer  *Peer
 	keys  map[byte]bool
 	btns  map[byte]bool
-	relay []iceServer
-
-	byName bool // 도메인 이름으로 접속했다
+	relay []iceServer // 도메인 이름으로 접속했고 영상 중계를 설정했을 때만 있다
+	since time.Time
 }
 
 type message struct {
@@ -104,8 +102,17 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && slices.Contains([]string{"blocked", "unblock", "status"}, os.Args[1]) {
+	if len(os.Args) > 1 && slices.Contains([]string{"blocked", "unblock", "status", "users", "user", "2fa"}, os.Args[1]) {
 		os.Exit(runAdmin(os.Args[1:]))
+	}
+	switch mode := append(os.Args, "")[1]; mode {
+	case "":
+		supervise()
+	case "gate":
+		runGate()
+	case "worker", "bench":
+	default:
+		log.Fatalf(tr("알 수 없는 명령: %s", "Unknown command: %s"), mode)
 	}
 	gstInit()
 	if len(os.Args) > 1 && os.Args[1] == "bench" {
@@ -113,42 +120,40 @@ func main() {
 		fmt.Printf(tr("선택: %s, %d fps, 최대 %d 픽셀\n", "Selected: %s, %d fps, up to %d pixels\n"), p.Enc.Name, p.FPS, p.MaxPixels)
 		return
 	}
-	cfg := loadConfig()
-	tlsCfg, err := loadTLS(cfg)
-	if err != nil {
-		log.Fatalf(tr("TLS 인증서 오류: %v", "TLS certificate error: %v"), err)
-	}
-	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", cfg.Port))
-	if err != nil {
-		log.Fatal(err)
-	}
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: cfg.Port})
-	if err != nil {
-		log.Fatal(err)
-	}
-	udp.SetWriteBuffer(4 << 20)
-	udp.SetReadBuffer(1 << 20)
+	runWorker()
+}
 
-	profile := chooseEncoder(cfg.Encoder, cfg.FPS)
-	log.Printf(tr("영상: %s, %d fps", "Video: %s, %d fps"), profile.Enc.Name, profile.FPS)
+// runWorker는 계정 하나의 화면, 소리, Chrome을 맡는다. 문지기가 로그인을 확인하고 넘긴 연결만 받는다.
+func runWorker() {
+	uid := envInt("RB_UID", ownerUID, 1, 1<<30)
+	if name := os.Getenv("RB_ACCOUNT"); name != "" {
+		log.SetPrefix("[" + name + "] ")
+		log.SetFlags(log.Ltime | log.Lmsgprefix)
+	}
+	cfg := loadConfig(false)
+	if err := prepareFolders(cfg.DataDir); err != nil {
+		log.Fatalf(tr("데이터 폴더를 쓸 수 없습니다: %v", "Could not use the data folder: %v"), err)
+	}
+	dir := workerDir(uid)
+	udp, err := listenPackets(filepath.Join(dir, "udp.sock"), cfg.Port)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tcp, err := listenMedia(filepath.Join(dir, "tcp.sock"), cfg.Port)
+	if err != nil {
+		log.Fatal(err)
+	}
+	profile := sharedEncoder(cfg, uid == ownerUID)
 	desktop, err := startDesktop(cfg, profile.FPS)
 	if err != nil {
 		log.Fatal(err)
 	}
-	web, media := splitListener(ln, tlsCfg)
-	stream, err := newStreamer(cfg, profile, udp, media)
+	stream, err := newStreamer(cfg, profile, udp, tcp)
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &Server{cfg: cfg, auth: newAuth(cfg), stream: stream, desktop: desktop, clients: map[*Client]struct{}{}}
+	s := &Server{cfg: cfg, media: udp, stream: stream, desktop: desktop, clients: map[*Client]struct{}{}}
 	s.resetLimits()
-	s.auth.onLogout = s.kick
-	if s.relay = newRelay(cfg); s.relay != nil {
-		go s.relay.get() // 미리 받아 두면 첫 접속이 빠르고, 키가 틀렸으면 로그로 바로 알 수 있다
-	}
-	s.auth.failFile = filepath.Join(cfg.DataDir, "auth", "fails.json")
-	s.auth.loadFails()
-	go s.serveAdmin()
 	s.screen.Store(desktop.screen)
 	if err := s.watch(desktop.screen); err != nil {
 		log.Fatalf(tr("X 이벤트 오류: %v", "X event error: %v"), err)
@@ -166,22 +171,24 @@ func main() {
 			go s.files.run()
 		}
 	}
-	desktop.startChrome()
+	if uid == ownerUID {
+		s.launch.Do(desktop.startChrome)
+	}
 	if cfg.Apps {
 		go s.listenOpen()
 	}
-
-	httpSrv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(quiet{}, "", 0)}
-	go func() { log.Fatal(httpSrv.Serve(web)) }()
-	if !cfg.Auth {
-		log.Print(tr("경고: 로그인이 꺼져 있습니다. 주소를 아는 누구나 이 브라우저를 쓸 수 있습니다.", "Warning: login is off. Anyone who knows the address can use this browser."))
+	ln, err := listenUnix(filepath.Join(dir, "http.sock"))
+	if err != nil {
+		log.Fatal(err)
 	}
-	log.Printf(tr("준비 완료: http://<서버 주소>:%d (https도 같은 포트)", "Ready: http://<server address>:%d (https on the same port)"), cfg.Port)
+	go func() { log.Fatal(http.Serve(ln, s.routes())) }()
+	if uid == ownerUID {
+		log.Printf(tr("준비 완료: http://<서버 주소>:%d (https도 같은 포트)", "Ready: http://<server address>:%d (https on the same port)"), cfg.Port)
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	<-sig
-	log.Print(tr("종료 중...", "Shutting down..."))
 	var wg sync.WaitGroup
 	if cfg.Apps {
 		wg.Add(1)
@@ -191,57 +198,76 @@ func main() {
 	wg.Wait()
 }
 
-// 자체 서명 인증서 때문에 생기는 TLS 핸드셰이크 로그는 버린다.
-type quiet struct{}
+// prepareFolders는 계정의 폴더를 만든다. root가 만들면 계정이 심볼릭 링크로 바꿔치기해 다른 폴더의
+// 주인을 바꾸게 할 수 있으므로, 계정의 권한으로 직접 만든다.
+func prepareFolders(data string) error {
+	for _, d := range []string{"profile", "transfer/down", "transfer/up"} {
+		if err := os.MkdirAll(filepath.Join(data, d), 0o700); err != nil {
+			return err
+		}
+	}
+	// Chrome 정책은 모든 계정이 같아서 다운로드 폴더를 /run/rb/<사용자 이름>/down으로 찾는다.
+	link := filepath.Join(env("XDG_RUNTIME_DIR", "/tmp"), "down")
+	os.Remove(link)
+	return os.Symlink(filepath.Join(data, "transfer", "down"), link)
+}
 
-func (quiet) Write(b []byte) (int, error) { return len(b), nil }
+func encoderFile() string { return filepath.Join(runDir(), "encoder") }
+
+// sharedEncoder는 인코더 속도를 한 번만 잰다. 추가한 계정은 기본 계정이 잰 결과를 읽는다.
+func sharedEncoder(cfg *Config, owner bool) VideoProfile {
+	var p VideoProfile
+	if !owner {
+		for range 300 {
+			if b, _ := os.ReadFile(encoderFile()); json.Unmarshal(b, &p) == nil && p.Enc.Name != "" {
+				return p
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	p = chooseEncoder(cfg.Encoder, cfg.FPS)
+	log.Printf(tr("영상: %s, %d fps", "Video: %s, %d fps"), p.Enc.Name, p.FPS)
+	if b, err := json.Marshal(p); owner && err == nil {
+		os.WriteFile(encoderFile(), b, 0o644)
+	}
+	return p
+}
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
-	static, _ := fs.Sub(webFiles, "web")
-	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-	mux.HandleFunc("GET /api/status", s.auth.status)
-	mux.HandleFunc("POST /api/login", s.auth.login)
-	mux.HandleFunc("POST /api/logout", s.auth.logout)
+	mux.HandleFunc("GET /internal/status", s.internalStatus)
 	mux.HandleFunc("GET /ws", s.serveWS)
-	mux.HandleFunc("GET /api/apps", s.guard(nil, s.listApps))
-	mux.HandleFunc("POST /api/apps/{id}/{action}", s.guard(nil, s.appAction))
+	mux.HandleFunc("GET /api/apps", s.listApps)
+	mux.HandleFunc("POST /api/apps/{id}/{action}", s.appAction)
 	if f := s.files; f != nil {
-		mux.HandleFunc("GET /api/files/{id}", s.guard(&s.cfg.Files, f.get))
-		mux.HandleFunc("DELETE /api/files/{id}", s.guard(&s.cfg.Files, f.discard))
-		mux.HandleFunc("PUT /api/uploads/{id}", s.guard(&s.cfg.Files, f.put))
-		mux.HandleFunc("POST /api/uploads/{id}", s.guard(&s.cfg.Files, f.end))
+		mux.HandleFunc("GET /api/files/{id}", f.get)
+		mux.HandleFunc("DELETE /api/files/{id}", f.discard)
+		mux.HandleFunc("PUT /api/uploads/{id}", f.put)
+		mux.HandleFunc("POST /api/uploads/{id}", f.end)
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.ForceHTTPS && !isHTTPS(r, s.cfg) && r.URL.Path != "/healthz" {
-			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
-			return
-		}
-		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cache-Control", "no-cache")
-		mux.ServeHTTP(w, r)
-	})
+	return mux
+}
+
+func (s *Server) internalStatus(w http.ResponseWriter, _ *http.Request) {
+	enc := s.stream.enc.Load()
+	draw, _ := s.desktop.drawInfo()
+	fmt.Fprintf(w, "encoder=%s\nencoder_gpu=%s\ndraw_gpu=%s\n", enc.Name, enc.maker(), draw)
 }
 
 // gorilla의 기본 CheckOrigin은 다른 사이트에서 온 연결을 거부한다.
 var upgrader = websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 4096}
 
 func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
-	if !s.auth.ok(r) {
-		http.Error(w, "login required", http.StatusUnauthorized)
-		return
-	}
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	ws.SetReadLimit(2 << 20)
-	c := &Client{srv: s, ws: ws, token: s.auth.token(r), send: make(chan any, 64), done: make(chan struct{}), byName: byName(r.Host),
+	c := &Client{srv: s, ws: ws, token: r.Header.Get(headSession), send: make(chan any, 64), done: make(chan struct{}), since: time.Now(),
 		keys: map[byte]bool{}, btns: map[byte]bool{}}
+	json.Unmarshal([]byte(r.Header.Get(headRelay)), &c.relay)
+	s.launch.Do(s.desktop.startChrome)
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
 	sc := s.screen.Load()
@@ -252,11 +278,8 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		c.send <- *m
 	}
 	s.mu.Unlock()
-	ip, start := s.auth.clientIP(r), time.Now()
-	log.Printf(tr("접속 시작 (%s)", "Connected (%s)"), ip)
 	go c.writeLoop()
 	c.readLoop()
-	log.Printf(tr("접속 끝 (%s, %s)", "Disconnected (%s, %s)"), ip, time.Since(start).Round(time.Second))
 }
 
 func (c *Client) push(v any) {
@@ -392,13 +415,14 @@ func (c *Client) handle(m *message) {
 			return
 		}
 		c.peer = p
+		s.media.announce(sdp)
 		s.resize.Lock()
 		c.push(map[string]any{"t": "answer", "sdp": sdp, "w": s.screen.Load().w, "h": s.screen.Load().h})
 		s.resize.Unlock()
 	case "ice": // 브라우저가 연결을 시작하기 전에 묻는다
-		c.relay = nil
-		if c.byName {
-			c.relay = s.relay.get()
+		if c.relay != nil && time.Since(c.since) > turnTTL-turnRefresh-time.Hour {
+			c.close() // 중계 접속 정보가 곧 만료된다. 브라우저가 다시 접속하면 새로 받는다
+			return
 		}
 		c.push(map[string]any{"t": "ice", "servers": c.relay})
 	case "cand":
@@ -574,15 +598,4 @@ func (s *Server) watch(sc *Screen) (err error) {
 			s.onFullscreen(on)
 		}
 	}, func(on bool) { s.onWindows(sc, on) })
-}
-
-// kick은 로그아웃한 세션의 화면 연결을 바로 끊는다.
-func (s *Server) kick(token string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.clients {
-		if c.token == token {
-			c.close()
-		}
-	}
 }

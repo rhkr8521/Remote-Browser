@@ -22,7 +22,7 @@ sudo apt update && sudo apt install remote-browser
 sudo remote-browser setup
 ```
 
-비밀번호와 포트를 정하면 접속 주소가 표시됩니다. 처음에는 이미지와 Chrome을 내려받느라 몇 분 걸릴 수 있습니다.
+비밀번호와 포트를 정하고 2단계 인증을 켤지 고르면 접속 주소가 표시됩니다. 처음에는 이미지와 Chrome을 내려받느라 몇 분 걸릴 수 있습니다.
 
 ### 관리
 
@@ -32,7 +32,10 @@ sudo remote-browser setup
 | --- | --- |
 | `sudo remote-browser status` | 상태와 접속 주소 보기 |
 | `sudo remote-browser restart` | 다시 시작. 이때 Chrome도 최신으로 업데이트 |
-| `sudo remote-browser password` | 비밀번호 바꾸기 |
+| `sudo remote-browser password` | 비밀번호 바꾸기 (다른 계정은 뒤에 아이디) |
+| `sudo remote-browser 2fa on` | 2단계 인증 켜기 (끄려면 `off`, 다른 계정은 뒤에 아이디) |
+| `sudo remote-browser user` | 계정 목록 보기 |
+| `sudo remote-browser user add <아이디>` | 계정 추가 (지우려면 `remove`) |
 | `sudo remote-browser gpu on` | Chrome 화면도 GPU로 그리기 (끄려면 `off`) |
 | `sudo remote-browser workspace <폴더>` | Claude가 다룰 서버 폴더 연결 (끊으려면 `off`) |
 | `sudo remote-browser lan off` | 원격 Chrome과 Claude의 내부망 접근 차단 (허용은 `on`) |
@@ -44,6 +47,24 @@ sudo remote-browser setup
 | `sudo remote-browser unblock <주소>` | 차단 해제 (모두 풀려면 `all`) |
 | `sudo apt upgrade` | remote-browser 업데이트 |
 | `sudo apt purge remote-browser` | 삭제. 브라우저 데이터는 `sudo docker volume rm remote-browser`로 지움 |
+
+### 계정 여러 개
+
+계정마다 **따로 켜지는 Chrome**을 씁니다. 방문 기록, 로그인 상태, 다운로드, 화면이 서로 분리되고, 다른 계정의 화면과 파일은 볼 수 없습니다.
+
+```bash
+sudo remote-browser user add kim
+```
+
+- 계정을 추가하면 로그인 화면에 아이디 칸이 생깁니다. 처음에 만든 기본 계정의 아이디는 `admin`이고, 설정의 `LOGIN_USER`로 바꿀 수 있습니다.
+- 추가한 계정의 Chrome은 처음 접속할 때 켜지고, 그 뒤로 계속 실행됩니다. 동시에 쓰는 계정이 늘어난 만큼 메모리와 CPU를 더 씁니다.
+- Claude는 기본 계정에서만 쓸 수 있습니다.
+- `sudo remote-browser user remove kim`은 그 계정의 브라우저 데이터까지 지웁니다.
+- Compose에서는 `printf '%s' '비밀번호' | docker compose exec -T -u app browser remote-browser user add kim`으로 추가합니다.
+
+### 2단계 인증
+
+비밀번호와 함께 Google Authenticator 같은 앱의 6자리 번호를 묻습니다. `setup`에서 켜거나, 나중에 `sudo remote-browser 2fa on`을 실행하고 표시된 QR 코드를 앱으로 찍으세요. 계정마다 따로 켭니다. 휴대폰을 잃어버리면 서버에서 `sudo remote-browser 2fa off`로 끕니다. 서버와 휴대폰의 시각이 맞아야 합니다.
 
 ## Docker로 직접 설치
 
@@ -96,7 +117,7 @@ Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 
 - `Ctrl+T`, `Ctrl+W` 같은 키는 HTTPS로 접속해 전체 화면으로 바꾸면 원격으로 전달됩니다(Chrome, Edge).
 - Chrome 창을 모두 닫거나 최소화했다면 화면 가운데의 **Chrome 열기**나 메뉴에서 **Chrome**을 누르세요. 닫은 Chrome은 다시 열 때까지 꺼져 있습니다.
 - 휴대폰과 태블릿에서는 화면을 건드리면 오른쪽 가장자리에 손잡이가 3초 동안 나옵니다. 누르거나 안쪽으로 밀면 메뉴가 열립니다. 손가락으로 밀면 스크롤, 길게 누르면 오른쪽 클릭, 길게 누른 채 움직이면 끌기(글자 선택 등)입니다. 키보드는 원격 주소창이나 입력창을 누르면 열리고, 비밀번호 칸처럼 자동으로 열리지 않는 곳에서는 메뉴의 **키보드**를 누르세요.
-- 여러 명이 동시에 접속하면 **같은 화면을 함께** 보고 조작합니다.
+- 같은 계정으로 여러 명이 접속하면 **같은 화면을 함께** 보고 조작합니다. 따로 쓰려면 계정을 추가하세요.
 
 ## 다운로드와 업로드
 
@@ -104,7 +125,7 @@ Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 
 
 - 파일은 서버에 다 받아진 뒤 내 PC로 보내집니다. 다 보낸 파일은 10분 뒤 서버에서 지웁니다. 중간에 끊기면 다시 접속했을 때 받고, 아무도 받지 않은 파일은 7일 뒤 지웁니다.
 - 올린 파일은 사이트가 언제 읽을지 알 수 없어 서버에 24시간 두었다가 지웁니다. remote-browser를 다시 시작하면 바로 지웁니다.
-- 여러 명이 접속했으면 마지막으로 클릭하거나 키를 누른 사람에게 갑니다.
+- 같은 계정으로 여러 명이 접속했으면 마지막으로 클릭하거나 키를 누른 사람에게 갑니다.
 - 폴더를 올리면 원격 Chrome이 한 번 더 확인합니다. **업로드**를 누르세요.
 - 웹페이지 저장(`Ctrl+S`)은 그림까지 담은 `.mhtml` 파일 하나로 받습니다.
 - http로 접속하면 내 브라우저가 "안전하지 않은 다운로드"라고 막을 수 있습니다. 그때는 https로 접속하세요.
@@ -126,17 +147,19 @@ Compose는 `.env`에 `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TRUST_PROXY=true`를 
 
 apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바꿉니다. 모든 항목은 [.env.example](.env.example)에 설명과 함께 있습니다. 그 밖에 `docker run -e`로 줄 수 있는 값: `PASSWORD_FILE`(비밀번호 파일), `AUDIO_BITRATE`(kbps, 기본 160), `CHROME_FLAGS`(Chrome 추가 옵션), `DEBUG=1`(내부 로그 표시).
 
-방문 기록, 로그인 상태, Claude와 기본 작업 폴더는 `/data` 볼륨에 남습니다. 모두 지우려면 `sudo remote-browser reset`(Compose는 `docker compose down -v`)을 실행합니다.
+방문 기록, 로그인 상태, Claude와 기본 작업 폴더는 `/data` 볼륨에 남습니다. 모든 계정의 브라우저 데이터를 지우려면 `sudo remote-browser reset`을 실행합니다. 계정과 2단계 인증, 차단 목록은 남습니다. Compose의 `docker compose down -v`는 계정까지 모두 지웁니다.
 
 ## 보안
 
 - 로그인하지 않으면 화면과 입력 모두 서버에서 차단됩니다.
-- **로그인을 5번 틀린 주소(IP)는 직접 풀 때까지 차단됩니다.** 비밀번호가 맞아도 들어올 수 없고, 다시 시작해도 유지됩니다. `sudo remote-browser unblock <주소>`로 풉니다(Compose는 `docker compose exec -u app remote-browser remote-browser unblock <주소>`). 맞게 로그인하거나 24시간 동안 틀리지 않으면 횟수는 처음부터 셉니다.
+- **로그인을 5번 틀린 주소(IP)는 직접 풀 때까지 차단됩니다.** 비밀번호가 맞아도 들어올 수 없고, 다시 시작해도 유지됩니다. `sudo remote-browser unblock <주소>`로 풉니다(Compose는 `docker compose exec -u app browser remote-browser unblock <주소>`). 틀린 2단계 인증 번호도 같이 셉니다. 맞게 로그인하거나 24시간 동안 틀리지 않으면 횟수는 처음부터 셉니다.
+- 비밀번호를 아는 사람이 여러 주소에서 2단계 인증 번호를 10번 틀리면 그 계정의 로그인이 잠깁니다. `sudo remote-browser blocked`에 `2fa:<아이디>`로 나오고, 같은 `unblock` 명령으로 풉니다.
 - 같은 공유기를 쓰는 사람들은 밖에서 보면 주소가 같아 함께 차단됩니다. Caddy, Nginx, Cloudflare 터널 뒤에서 쓴다면 `TRUST_PROXY=true`로 바꿔야 접속한 사람의 주소를 구분합니다. 서버에 IPv6 주소로 접속하면 Docker가 주소를 바꿔 모두 한 주소로 보일 수 있습니다.
 - 모든 로그는 서버의 `/var/log/remote-browser/`에 날짜와 함께 남습니다. 달마다 나누어 12개월분을 보관합니다. 비밀번호와 방문한 사이트는 기록하지 않습니다. Compose로 설치했다면 `docker compose logs`로 봅니다.
 - 로그인한 사람은 이 서버가 접근할 수 있는 내부망에도 브라우저로 접근할 수 있습니다. `sudo remote-browser lan off`로 막을 수 있습니다. 그러면 공유기, NAS, 다른 PC, 이 서버와 다른 컨테이너에 접속할 수 없고 인터넷만 됩니다. DNS 서버에는 이름을 묻는 것만 허용합니다. 공유기 관리 화면이 공인 IP로도 열린다면 공유기에서 따로 막아야 합니다. 이 기능은 apt로 설치했을 때만 쓸 수 있습니다.
 - **Apps를 켜 두면 로그인한 사람은 컨테이너 안에서 명령을 실행할 수 있습니다.** 앱은 Chrome과 다른 사용자, 다른 가상 화면에서 실행되어 Chrome의 로그인 정보, 화면, 접속 비밀번호를 볼 수 없습니다. 하지만 연결한 폴더에는 접근할 수 있고, 내부망도 `lan off`로 막지 않으면 접근할 수 있습니다. 쓰지 않으면 `APPS=off`로 끄세요(Apps에 Chrome만 남습니다). `AUTH=false`면 자동으로 꺼집니다.
-- `seccomp=unconfined`는 Chrome이 자체 샌드박스를 만들기 위해 필요합니다. 대신 서버와 Chrome은 권한이 전혀 없는 일반 사용자로 실행됩니다. 이 옵션이 없으면 Chrome 샌드박스가 꺼지므로 빼지 마세요.
+- 로그인과 비밀번호를 맡는 프로그램, 계정마다 켜지는 화면과 Chrome, Claude는 컨테이너 안에서 서로 다른 사용자로 실행되어 서로의 파일을 읽을 수 없습니다. 추가한 계정의 비밀번호는 되돌릴 수 없는 값으로만 저장합니다. 모두 한 컨테이너 안에 있으므로, 믿을 수 없는 사람에게는 계정 대신 서버를 따로 두세요.
+- `seccomp=unconfined`는 Chrome이 자체 샌드박스를 만들기 위해 필요합니다. 대신 접속을 받는 프로그램과 Chrome은 권한이 전혀 없는 일반 사용자로 실행됩니다. root로 남는 것은 이들을 켜고 끄는 작은 프로그램뿐이고 외부 접속을 받지 않습니다. 이 옵션이 없으면 Chrome 샌드박스가 꺼지므로 빼지 마세요.
 - Chrome은 이미지에 들어 있지 않습니다. 시작할 때마다 Google 공식 저장소에서 서명을 확인하고 최신 버전을 받습니다. 오래 켜 두었다면 가끔 다시 시작해 주세요.
 
 ## 개발과 배포
@@ -156,7 +179,11 @@ apt로 설치했다면 `sudo remote-browser config`, Compose는 `.env`에서 바
 | `server/gst.c` | 화면·소리 캡처와 인코딩 (GStreamer) |
 | `server/convert.c` | 색 변환과 축소 (libyuv) |
 | `server/input.go` | 키보드, 마우스, 한글, 클립보드, 커서 |
-| `server/auth.go` | 로그인과 세션 |
+| `server/supervise.go` | 문지기와 계정별 프로그램을 각각 다른 사용자로 실행 |
+| `server/gate.go` | 문지기: 로그인한 사람을 자기 계정의 프로그램으로 연결 |
+| `server/media.go` | 포트 하나로 들어온 영상 연결을 계정별로 나누기 |
+| `server/users.go`, `server/qr.go` | 계정, 비밀번호, 2단계 인증 |
+| `server/auth.go`, `server/block.go` | 로그인과 세션, 차단 |
 | `server/listen.go` | HTTP, HTTPS, WebRTC를 포트 하나로 처리 |
 | `server/monitor.go` | 서버 상태 측정, 부하에 따른 화질 조절 |
 | `server/apps.go` | Claude 앱 실행과 화면 전환 |

@@ -1,5 +1,6 @@
 #!/bin/sh
-# root로 시작해 권한만 정리한 뒤, 서버와 Chrome은 일반 사용자로 실행한다.
+# root로 시작해 권한만 정리한다. 밖에서 오는 연결을 받는 문지기는 app, 기본 계정의 화면과 Chrome은
+# 64001번, 추가한 계정은 그다음 번호의 일반 사용자로 실행한다(server/supervise.go).
 set -e
 export LOG_LANG="${LOG_LANG:-${BROWSER_LANG:-ko}}"
 t() { case "${LOG_LANG:-ko}" in ko*) echo "$1" ;; *) echo "$2" ;; esac; }
@@ -25,6 +26,11 @@ fi
 mkdir -p "$DATA_DIR/profile" && chown app:app "$DATA_DIR/profile"
 find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name chrome ! -name dev ! -type l -exec chmod go-rwx {} +
 chmod 711 "$DATA_DIR"
+# 0.7.0까지는 Chrome이 문지기와 같은 사용자였다. 비밀번호 정보를 볼 수 없게 한 번 나눈다.
+owner=64001
+for d in profile transfer; do
+  [ ! -d "$DATA_DIR/$d" ] || [ "$(stat -c %u "$DATA_DIR/$d")" = "$owner" ] || chown -hR "$owner:$owner" "$DATA_DIR/$d"
+done
 
 if [ $# -eq 0 ] && ! chrome-update; then
   if [ ! -x "$DATA_DIR/chrome/chrome" ]; then
@@ -41,11 +47,11 @@ start_apps() {
   work=${WORKSPACE_DIR:-$dev/workspace}
   if [ -n "${WORKSPACE_DIR:-}" ]; then
     uid=$(stat -c %u "$work") gid=$(stat -c %g "$work")
-    if [ "$uid" = 0 ] || [ "$uid" = "$(id -u app)" ]; then
+    if [ "$uid" = 0 ] || { [ "$uid" -ge 64000 ] && [ "$uid" -lt 65000 ]; }; then
       t "연결한 폴더의 주인이 일반 사용자가 아니어서 앱이 파일을 고치지 못할 수 있습니다." "The connected folder is not owned by a regular user, so apps may not be able to change its files."
       uid=1000 gid=1000
     fi
-    if [ "$gid" = 0 ] || [ "$gid" = "$(id -g app)" ]; then gid=$uid; fi
+    if [ "$gid" = 0 ] || { [ "$gid" -ge 64000 ] && [ "$gid" -lt 65000 ]; }; then gid=$uid; fi
   fi
   sed -i "s/^dev:x:[0-9]*:[0-9]*:/dev:x:$uid:$gid:/" /etc/passwd
   sed -i "s/^dev:x:[0-9]*:/dev:x:$gid:/" /etc/group
@@ -61,8 +67,8 @@ start_apps() {
     if [ ! -e .config/gtk-3.0/bookmarks ]; then mkdir -p .config/gtk-3.0; echo "file://$HOME/workspace workspace" > .config/gtk-3.0/bookmarks; fi' sh "$work"
   # 소켓은 상대쪽 그룹만 접속할 수 있다.
   rm -rf /run/rb-apps /run/rb-open
-  install -d -o "$uid" -g app -m 2710 /run/rb-apps
-  install -d -o app -g "$gid" -m 2710 /run/rb-open
+  install -d -o "$uid" -g "$owner" -m 2710 /run/rb-apps
+  install -d -o "$owner" -g "$gid" -m 2710 /run/rb-open
   # 비밀번호 같은 설정이 넘어가지 않게 환경 변수는 필요한 것만 준다.
   # shellcheck disable=SC2086
   $as_dev env -i -C "$dev" HOME="$dev" USER=dev LOGNAME=dev SHELL=/bin/bash \
@@ -85,8 +91,8 @@ if [ $# -eq 0 ] && ! off "${APPS:-on}" && ! off "${AUTH:-on}"; then start_apps; 
 unset FILES_READY
 rm -f "$files_policy"
 if [ $# -eq 0 ] && ! off "${FILES:-on}" && ! off "${AUTH:-on}"; then
-  install -d -o app -g app -m 700 "$DATA_DIR/transfer" "$DATA_DIR/transfer/down" "$DATA_DIR/transfer/up"
-  printf '{"DownloadDirectory":"%s"}\n' "$DATA_DIR/transfer/down" > "$files_policy"
+  # shellcheck disable=SC2016
+  echo '{"DownloadDirectory":"/run/rb/${user_name}/down"}' > "$files_policy"
   export FILES_READY=1
 fi
 
@@ -97,4 +103,9 @@ for dev in /dev/dri/renderD* /dev/video1*; do
   gid=$(stat -c %g "$dev")
   [ "$gid" = 0 ] || groups="$groups,$gid"
 done
+if [ $# -eq 0 ]; then
+  export RB_GROUPS="${groups#*,}"
+  [ "$groups" != "$(id -g app)" ] || RB_GROUPS=
+  exec remote-browser
+fi
 exec setpriv --reuid=app --regid=app --groups="$groups" --inh-caps=-all --bounding-set=-all --no-new-privs remote-browser "$@"

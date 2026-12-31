@@ -17,8 +17,8 @@ import (
 	"unsafe"
 )
 
-// takeSecret은 환경 변수의 값을 꺼내고 흔적을 지운다. 원격 Chrome은 서버와 같은 사용자로 실행되어
-// 그대로 두면 로그인한 사람이 주소창에서 file:///proc/... 로 읽을 수 있다.
+// takeSecret은 환경 변수의 값을 꺼내고 흔적을 지운다. 컨테이너를 root가 아닌 사용자로
+// 시작하면 원격 Chrome도 같은 사용자여서, 그대로 두면 주소창에서 file:///proc/... 로 읽을 수 있다.
 func takeSecret(name string) string {
 	v := os.Getenv(name)
 	n := C.CString(name)

@@ -70,13 +70,12 @@ func envBool(k string, def bool) bool {
 	}
 }
 
-func loadConfig() *Config {
+// loadConfig는 설정을 읽는다. 비밀번호와 키는 문지기(gate)만 받는다.
+func loadConfig(gate bool) *Config {
 	c := &Config{
 		Port:         envInt("PORT", 8080, 1, 65535),
 		DataDir:      env("DATA_DIR", "/data"),
 		Auth:         envBool("AUTH", true),
-		Username:     env("LOGIN_USER", ""),
-		Password:     takeSecret("PASSWORD"),
 		StartURL:     env("START_URL", "https://www.google.com"),
 		Lang:         env("BROWSER_LANG", "ko"),
 		Encoder:      env("ENCODER", "auto"),
@@ -90,9 +89,6 @@ func loadConfig() *Config {
 		ChromeFlags:  strings.Fields(env("CHROME_FLAGS", "")),
 		ChromeGPU:    envBool("CHROME_GPU", false),
 		Apps:         envBool("APPS", true),
-		TurnAPI:      env("TURN_API", "https://rtc.live.cloudflare.com"),
-		TurnID:       env("TURN_KEY_ID", ""),
-		TurnToken:    takeSecret("TURN_KEY_API_TOKEN"),
 	}
 	for _, ip := range strings.Split(env("PUBLIC_IP", ""), ",") {
 		if ip = strings.TrimSpace(ip); ip != "" {
@@ -102,6 +98,11 @@ func loadConfig() *Config {
 	// 앱은 명령을 실행할 수 있으므로 로그인 없이는 열어 주지 않는다.
 	c.Apps = c.Apps && c.Auth && os.Getenv("APPS_READY") == "1"
 	c.Files = c.Auth && os.Getenv("FILES_READY") == "1"
+	if !gate {
+		return c
+	}
+	c.Username, c.Password = env("LOGIN_USER", ""), takeSecret("PASSWORD")
+	c.TurnAPI, c.TurnID, c.TurnToken = env("TURN_API", "https://rtc.live.cloudflare.com"), env("TURN_KEY_ID", ""), takeSecret("TURN_KEY_API_TOKEN")
 	if f := env("PASSWORD_FILE", ""); f != "" {
 		b, err := os.ReadFile(f)
 		if err != nil {

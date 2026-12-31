@@ -190,8 +190,8 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
         <div class="cmd"><pre>sudo apt update && sudo apt install remote-browser</pre></div>
       </li>
       <li>
-        <h3><span lang="ko">비밀번호와 포트를 정합니다</span><span lang="en">Choose a password and port</span></h3>
-        <p><span lang="ko">이미지와 Chrome을 내려받느라 몇 분 걸릴 수 있습니다.</span><span lang="en">Downloading the image and Chrome can take a few minutes. The setup prompts are in Korean: it asks for the port, then the password twice.</span></p>
+        <h3><span lang="ko">비밀번호, 포트, 2단계 인증을 정합니다</span><span lang="en">Choose a password, port, and two-step verification</span></h3>
+        <p><span lang="ko">이미지와 Chrome을 내려받느라 몇 분 걸릴 수 있습니다.</span><span lang="en">Downloading the image and Chrome can take a few minutes.</span></p>
         <div class="cmd"><pre>sudo remote-browser setup</pre></div>
       </li>
       <li>
@@ -211,7 +211,7 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
       <div><b>x64, arm64</b><p><span lang="ko">버전을 낼 때마다 두 종류의 실제 서버에서 설치와 로그인을 시험합니다.</span><span lang="en">Every release is installed and logged in to on real servers of both kinds.</span></p></div>
     </div>
     <div class="more">
-      <div><h3><span lang="ko">로그인</span><span lang="en">Login</span></h3><p><span lang="ko">로그인 전에는 화면과 입력을 모두 서버에서 막습니다. 필요 없으면 설정에서 끌 수 있습니다.</span><span lang="en">The server blocks both picture and input until you log in. You can turn login off in the settings.</span></p></div>
+      <div><h3><span lang="ko">로그인</span><span lang="en">Login</span></h3><p><span lang="ko">로그인 전에는 화면과 입력을 모두 서버에서 막습니다. Google Authenticator 같은 앱의 번호를 함께 묻게 할 수도 있습니다.</span><span lang="en">The server blocks both picture and input until you log in. You can also require a code from an app such as Google Authenticator.</span></p></div>
       <div><h3><span lang="ko">한글 입력</span><span lang="en">Korean and other input methods</span></h3><p><span lang="ko">쓰던 입력기 그대로, 조합 중인 글자도 원격 입력창에 바로 보입니다.</span><span lang="en">Use your own input method; text appears in the remote field as you compose it.</span></p></div>
       <div><h3><span lang="ko">복사와 붙여넣기</span><span lang="en">Copy and paste</span></h3><p><span lang="ko">내 컴퓨터와 서버의 Chrome 사이에서 텍스트를 양방향으로 옮깁니다.</span><span lang="en">Move text both ways between your computer and the server's Chrome.</span></p></div>
       <div><h3><span lang="ko">회선에 맞춘 화질</span><span lang="en">Quality that follows your connection</span></h3><p><span lang="ko">인터넷이 느려지면 화질을 낮춰 재생을 이어 가고, 회복되면 되돌립니다.</span><span lang="en">When the network slows down, quality drops to keep playing, then recovers.</span></p></div>
@@ -227,6 +227,8 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
         <div><dt>sudo remote-browser status</dt><dd><span lang="ko">상태와 접속 주소 보기</span><span lang="en">Show status and address</span></dd></div>
         <div><dt>sudo remote-browser restart</dt><dd><span lang="ko">다시 시작하고 Chrome을 최신으로 업데이트</span><span lang="en">Restart and update Chrome</span></dd></div>
         <div><dt>sudo remote-browser password</dt><dd><span lang="ko">비밀번호 바꾸기</span><span lang="en">Change the password</span></dd></div>
+        <div><dt>sudo remote-browser 2fa on</dt><dd><span lang="ko">2단계 인증 켜기</span><span lang="en">Turn on two-step verification</span></dd></div>
+        <div><dt>sudo remote-browser user add kim</dt><dd><span lang="ko">따로 쓰는 Chrome이 있는 계정 추가</span><span lang="en">Add an account with its own Chrome</span></dd></div>
         <div><dt>sudo remote-browser gpu on</dt><dd><span lang="ko">Chrome 화면도 GPU로 그리기 (Intel/AMD, 4K에 효과적)</span><span lang="en">Draw Chrome on the GPU too (Intel/AMD, helps at 4K)</span></dd></div>
         <div><dt>sudo remote-browser lan off</dt><dd><span lang="ko">원격 Chrome과 Claude의 내부망 접근 차단</span><span lang="en">Block access to your internal network</span></dd></div>
         <div><dt>sudo remote-browser logs login</dt><dd><span lang="ko">로그인, 차단, 접속 기록 보기</span><span lang="en">Show logins, blocks, and connections</span></dd></div>
@@ -241,7 +243,7 @@ echo "deb [signed-by=/usr/share/keyrings/remote-browser.gpg] https://rhkr8521.gi
       <ul>
         <li><span lang="ko"><b>인터넷에 공개한다면 HTTPS로 접속하세요.</b> 같은 포트에서 바로 됩니다. 기본 인증서는 자체 서명이라 처음에 경고가 나옵니다.</span><span lang="en"><b>Use HTTPS if it's on the internet.</b> It works on the same port. The default certificate is self-signed, so your browser warns you at first.</span></li>
         <li><span lang="ko"><b>포트를 열 수 없다면 Cloudflare로 접속할 수 있습니다.</b> 스타링크처럼 공인 IP가 없는 곳도 됩니다. <a href="https://github.com/rhkr8521/Remote-Browser#readme">설정 방법</a></span><span lang="en"><b>Can't open a port? Use Cloudflare.</b> It also works without a public IP, for example on Starlink. <a href="https://github.com/rhkr8521/Remote-Browser#readme">Setup guide (Korean)</a></span></li>
-        <li><span lang="ko"><b>여러 명이 접속하면 같은 화면을 함께 씁니다.</b> 사용자별로 나뉘지 않습니다.</span><span lang="en"><b>Everyone shares one screen.</b> There are no separate sessions per person.</span></li>
+        <li><span lang="ko"><b>같은 계정으로 접속하면 같은 화면을 함께 씁니다.</b> 따로 쓰려면 사람마다 계정을 추가하세요.</span><span lang="en"><b>People on the same account share one screen.</b> Add an account per person to keep them apart.</span></li>
         <li><span lang="ko"><b>비밀번호는 믿는 사람에게만 알려 주세요.</b> 로그인한 사람은 서버가 접근할 수 있는 내부망도 볼 수 있습니다. <code>lan off</code>로 막을 수 있습니다.</span><span lang="en"><b>Give the password only to people you trust.</b> Anyone logged in can also reach the internal network the server can reach, unless you turn it off with <code>lan off</code>.</span></li>
       </ul>
     </div>

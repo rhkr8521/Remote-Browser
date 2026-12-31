@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -206,6 +207,9 @@ func cpuTimes(stat string) (busy, total uint64) {
 func drawProcess(app string) string {
 	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 	for _, p := range procs {
+		if st, err := os.Stat(p); err != nil || int(st.Sys().(*syscall.Stat_t).Uid) != os.Getuid() {
+			continue // 다른 계정의 Chrome이다
+		}
 		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "--type=gpu-process") && strings.Contains(string(b), "/"+app) {
 			return filepath.Dir(p)
 		}

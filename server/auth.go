@@ -19,23 +19,29 @@ const (
 	sessionTTL = 7 * 24 * time.Hour
 )
 
+type session struct {
+	uid int
+	exp time.Time
+}
+
 type Auth struct {
 	cfg      *Config
+	users    *Users
 	mu       sync.Mutex
-	sessions map[string]time.Time
+	sessions map[string]session
 	fails    map[string]*failure
-	failFile string // 비어 있으면 저장하지 않는다
-	onLogout func(token string)
+	failFile string             // 비어 있으면 저장하지 않는다
+	onEnd    func(token string) // 세션이 끝났다
 	warn     sync.Once
 }
 
-func newAuth(cfg *Config) *Auth {
-	a := &Auth{cfg: cfg, sessions: map[string]time.Time{}, fails: map[string]*failure{}}
+func newAuth(cfg *Config, users *Users) *Auth {
+	a := &Auth{cfg: cfg, users: users, sessions: map[string]session{}, fails: map[string]*failure{}}
 	go func() {
 		for range time.Tick(10 * time.Minute) {
 			a.mu.Lock()
 			for k, v := range a.sessions {
-				if time.Now().After(v) {
+				if time.Now().After(v.exp) {
 					delete(a.sessions, k)
 				}
 			}
@@ -54,14 +60,15 @@ func (a *Auth) token(r *http.Request) string {
 	return c.Value
 }
 
-func (a *Auth) ok(r *http.Request) bool {
+// who는 로그인한 계정의 번호를 돌려준다. 로그인을 껐으면 모두 기본 계정이다.
+func (a *Auth) who(r *http.Request) (uid int, ok bool) {
 	if !a.cfg.Auth {
-		return true
+		return ownerUID, true
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	exp, found := a.sessions[a.token(r)]
-	return found && time.Now().Before(exp)
+	s, found := a.sessions[a.token(r)]
+	return s.uid, found && time.Now().Before(s.exp)
 }
 
 func (a *Auth) clientIP(r *http.Request) string {
@@ -89,8 +96,15 @@ func reply(w http.ResponseWriter, code int, v any) {
 }
 
 func (a *Auth) status(w http.ResponseWriter, r *http.Request) {
-	reply(w, 200, map[string]any{"auth": a.cfg.Auth, "ok": a.ok(r), "user": a.cfg.Username != "", "apps": a.cfg.Apps})
+	_, ok := a.who(r)
+	reply(w, 200, map[string]any{"auth": a.cfg.Auth, "ok": ok, "user": a.cfg.Username != "" || a.users.many()})
 }
+
+// isBlocked는 a.mu를 잡고 부른다.
+func (a *Auth) isBlocked(key string) bool { f := a.fails[key]; return f != nil && f.Blocked }
+
+// otpKey는 한 계정의 인증 번호를 여러 주소에서 나눠 맞혀 보는 것을 막는다.
+func otpKey(name string) string { return "2fa:" + name }
 
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	// JSON만 받으면 다른 사이트의 폼으로는 로그인 요청을 보낼 수 없다.
@@ -98,7 +112,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		reply(w, 415, map[string]any{"error": "json"})
 		return
 	}
-	var in struct{ User, Password string }
+	var in struct{ User, Password, Code string }
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		reply(w, 400, map[string]any{"error": "bad"})
 		return
@@ -110,57 +124,121 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := a.clientIP(r)
 	key := ipKey(ip)
-	userOK := a.cfg.Username == "" || equal(in.User, a.cfg.Username)
-	good := equal(in.Password, a.cfg.Password) && userOK
-
-	a.mu.Lock()
 	// 막힌 주소는 비밀번호가 맞아도 들어올 수 없다. 맞았는지도 알려 주지 않는다.
-	if f := a.fails[key]; f != nil && f.Blocked {
-		a.mu.Unlock()
+	refuse := func() {
 		log.Printf(tr("차단된 주소의 로그인 시도 (%s)", "Login attempt from a blocked address (%s)"), ip)
 		reply(w, 403, map[string]any{"error": "blocked", "ip": key})
+	}
+	a.mu.Lock()
+	blocked := a.isBlocked(key)
+	a.mu.Unlock()
+	if blocked {
+		refuse()
 		return
 	}
-	if !good {
-		left := a.fail(key)
+	acc, good := a.users.check(in.User, in.Password)
+
+	a.mu.Lock()
+	if a.isBlocked(key) { // 확인하는 사이에 막혔다
 		a.mu.Unlock()
-		log.Printf(tr("로그인 실패 (%s, %d/%d회)", "Login failed (%s, %d/%d)"), ip, maxFails-left, maxFails)
+		refuse()
+		return
+	}
+	otp := otpKey(acc.Name)
+	reason := "wrong"
+	if good && acc.TOTP != "" {
+		switch {
+		case a.isBlocked(otp):
+			a.mu.Unlock()
+			log.Printf(tr("2단계 인증이 잠긴 계정의 로그인 시도 (%s, %s)", "Login attempt with locked two-step verification (%s, %s)"), ip, acc.Name)
+			reply(w, 403, map[string]any{"error": "otp-blocked", "key": otp})
+			return
+		case strings.TrimSpace(in.Code) == "":
+			a.mu.Unlock()
+			reply(w, 401, map[string]any{"error": "otp"})
+			return
+		case !a.users.useCode(acc.UID, acc.TOTP, in.Code):
+			good, reason = false, "otp-wrong"
+			if a.fail(otp, maxCodeFails) == 0 {
+				log.Printf(tr("차단 (%s) 풀려면: remote-browser unblock %s", "Blocked (%s) To unblock: remote-browser unblock %s"), otp, otp)
+			}
+		}
+	}
+	if !good {
+		left := a.fail(key, maxFails)
+		a.mu.Unlock()
+		if reason == "wrong" {
+			log.Printf(tr("로그인 실패 (%s, %d/%d회)", "Login failed (%s, %d/%d)"), ip, maxFails-left, maxFails)
+		} else {
+			log.Printf(tr("로그인 실패 (%s, %s, 인증 번호 틀림, %d/%d회)", "Login failed (%s, %s, wrong verification code, %d/%d)"), ip, acc.Name, maxFails-left, maxFails)
+		}
 		if left == 0 {
 			log.Printf(tr("차단 (%s) 풀려면: remote-browser unblock %s", "Blocked (%s) To unblock: remote-browser unblock %s"), key, key)
 			reply(w, 403, map[string]any{"error": "blocked", "ip": key})
 			return
 		}
-		reply(w, 401, map[string]any{"error": "wrong", "left": left})
+		reply(w, 401, map[string]any{"error": reason, "left": left})
 		return
 	}
-	if _, found := a.fails[key]; found {
+	if a.fails[key] != nil || a.fails[otp] != nil {
 		delete(a.fails, key)
+		delete(a.fails, otp)
 		a.save()
 	}
 	b := make([]byte, 32)
 	rand.Read(b)
 	tok := hex.EncodeToString(b)
-	a.sessions[tok] = time.Now().Add(sessionTTL)
+	a.sessions[tok] = session{acc.UID, time.Now().Add(sessionTTL)}
 	a.mu.Unlock()
-	log.Printf(tr("로그인 성공 (%s)", "Login succeeded (%s)"), ip)
+	log.Printf(tr("로그인 성공 (%s)", "Login succeeded (%s)"), a.label(ip, acc.UID))
 	a.setCookie(w, r, tok, int(sessionTTL.Seconds()))
 	reply(w, 200, map[string]any{"ok": true})
+}
+
+// label은 기록에 남길 접속자다. 계정이 여럿이면 아이디도 적는다.
+func (a *Auth) label(ip string, uid int) string {
+	if list := a.users.list(); len(list) > 1 {
+		for _, u := range list {
+			if u.UID == uid {
+				return ip + ", " + u.Name
+			}
+		}
+	}
+	return ip
 }
 
 func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 	tok := a.token(r)
 	a.mu.Lock()
-	_, found := a.sessions[tok]
+	s, found := a.sessions[tok]
 	delete(a.sessions, tok)
 	a.mu.Unlock()
 	if found {
-		log.Printf(tr("로그아웃 (%s)", "Logged out (%s)"), a.clientIP(r))
-		if a.onLogout != nil {
-			a.onLogout(tok)
+		log.Printf(tr("로그아웃 (%s)", "Logged out (%s)"), a.label(a.clientIP(r), s.uid))
+		if a.onEnd != nil {
+			a.onEnd(tok)
 		}
 	}
 	a.setCookie(w, r, "", -1)
 	reply(w, 200, map[string]any{"ok": true})
+}
+
+// drop은 계정을 지우거나 비밀번호, 2단계 인증을 바꿨을 때 그 계정의 로그인을 모두 끊는다.
+func (a *Auth) drop(uid int) {
+	var gone []string
+	a.mu.Lock()
+	for tok, s := range a.sessions {
+		if s.uid == uid {
+			gone = append(gone, tok)
+			delete(a.sessions, tok)
+		}
+	}
+	a.mu.Unlock()
+	for _, tok := range gone {
+		if a.onEnd != nil {
+			a.onEnd(tok)
+		}
+	}
 }
 
 func (a *Auth) setCookie(w http.ResponseWriter, r *http.Request, v string, age int) {

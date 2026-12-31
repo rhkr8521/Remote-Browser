@@ -1,19 +1,35 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"rsc.io/qr"
 )
 
-func testAuth() *Auth { return newAuth(&Config{Auth: true, Password: "secret"}) }
+func testAuthWith(cfg *Config) *Auth {
+	u, _ := newUsers(cfg, "")
+	return newAuth(cfg, u)
+}
+
+func testAuth() *Auth { return testAuthWith(&Config{Auth: true, Password: "secret"}) }
+
+func loggedIn(a *Auth, r *http.Request) bool { _, ok := a.who(r); return ok }
+
+func testGate(a *Auth) *Gate {
+	return &Gate{cfg: a.cfg, auth: a, users: a.users, links: map[int]*backend{}, conns: map[string]map[*http.Request]context.CancelFunc{}}
+}
 
 func post(a *Auth, body, ctype string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", "/api/login", strings.NewReader(body))
@@ -33,15 +49,15 @@ func TestLoginSession(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	r := httptest.NewRequest("GET", "/ws", nil)
-	if a.ok(r) {
+	if loggedIn(a, r) {
 		t.Fatal("쿠키 없이 통과함")
 	}
 	r.AddCookie(w.Result().Cookies()[0])
-	if !a.ok(r) {
+	if !loggedIn(a, r) {
 		t.Fatal("로그인한 세션이 거부됨")
 	}
 	a.logout(httptest.NewRecorder(), r)
-	if a.ok(r) {
+	if loggedIn(a, r) {
 		t.Fatal("로그아웃 후에도 통과함")
 	}
 }
@@ -101,9 +117,8 @@ func TestIPKey(t *testing.T) {
 }
 
 func TestWebSocketNeedsLogin(t *testing.T) {
-	s := &Server{cfg: &Config{Auth: true}, auth: testAuth()}
 	w := httptest.NewRecorder()
-	s.routes().ServeHTTP(w, httptest.NewRequest("GET", "/ws", nil))
+	testGate(testAuth()).routes().ServeHTTP(w, httptest.NewRequest("GET", "/ws", nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatal(w.Code)
 	}
@@ -324,9 +339,25 @@ func TestCheckLink(t *testing.T) {
 	}
 }
 
+// serveWorker는 계정 쪽 서버를 유닉스 소켓에 띄운다.
+func serveWorker(t *testing.T, uid int, h http.Handler) {
+	t.Helper()
+	must(os.MkdirAll(workerDir(uid), 0o700))
+	ln, err := listenUnix(filepath.Join(workerDir(uid), "http.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+}
+
 func TestAppsNeedLogin(t *testing.T) {
-	a := newAuth(&Config{Auth: true, Apps: true, Password: "x"})
-	h := (&Server{cfg: a.cfg, auth: a}).routes()
+	t.Setenv("RB_RUN", t.TempDir())
+	a := testAuthWith(&Config{Auth: true, Apps: true, Password: "x"})
+	s := &Server{cfg: a.cfg}
+	serveWorker(t, ownerUID, s.routes())
+	h := testGate(a).routes()
 	call := func(method, path, ctype, token string) int {
 		r := httptest.NewRequest(method, path, strings.NewReader("{}"))
 		r.Header.Set("Content-Type", ctype)
@@ -335,7 +366,7 @@ func TestAppsNeedLogin(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w.Code
 	}
-	a.sessions["tok"] = time.Now().Add(time.Hour)
+	a.sessions["tok"] = session{ownerUID, time.Now().Add(time.Hour)}
 	for _, c := range []struct {
 		method, path, ctype, token string
 		want                       int
@@ -344,12 +375,13 @@ func TestAppsNeedLogin(t *testing.T) {
 		{"POST", "/api/apps/claude/open", "application/json", "", 401},
 		{"POST", "/api/apps/claude/open", "text/plain", "tok", 415},
 		{"POST", "/api/apps/other/open", "application/json", "tok", 404},
+		{"GET", "/internal/status", "", "tok", 404},
 	} {
 		if got := call(c.method, c.path, c.ctype, c.token); got != c.want {
 			t.Errorf("%s %s = %d, 기대 %d", c.method, c.path, got, c.want)
 		}
 	}
-	a.cfg.Apps = false
+	s.cfg = &Config{Auth: true}
 	if got := call("POST", "/api/apps/claude/open", "application/json", "tok"); got != 404 {
 		t.Errorf("꺼 두었는데 %d", got)
 	}
@@ -430,8 +462,9 @@ func TestRelay(t *testing.T) {
 }
 
 func fileServer(t *testing.T) (*Files, *Client, http.Handler) {
+	t.Setenv("RB_RUN", t.TempDir())
 	s := &Server{cfg: &Config{Auth: true, Files: true, Password: "x"}, clients: map[*Client]struct{}{}}
-	s.auth = newAuth(s.cfg)
+	a := testAuthWith(s.cfg)
 	f, err := newFiles(s, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -439,8 +472,9 @@ func fileServer(t *testing.T) (*Files, *Client, http.Handler) {
 	s.files = f
 	c := &Client{srv: s, send: make(chan any, 16), done: make(chan struct{})}
 	s.clients[c] = struct{}{}
-	s.auth.sessions["tok"] = time.Now().Add(time.Hour)
-	return f, c, s.routes()
+	a.sessions["tok"] = session{ownerUID, time.Now().Add(time.Hour)}
+	serveWorker(t, ownerUID, s.routes())
+	return f, c, testGate(a).routes()
 }
 
 func call(h http.Handler, method, path, body string, login bool) *httptest.ResponseRecorder {
@@ -572,12 +606,6 @@ func TestUpload(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 	next(c)
-	f.srv.cfg.Files = false
-	if w := call(h, "GET", "/api/files/x", "", true); w.Code != 404 || w.Body.String() != "404 page not found\n" {
-		t.Fatalf("꺼 두었는데 %d", w.Code)
-	}
-	f.srv.cfg.Files = true
-
 	u = ask(false, true) // 폴더
 	call(h, "PUT", u+"?i=0&off=0&name=dir/a/b.txt", "1", true)
 	call(h, "PUT", u+"?i=1&off=0&name=dir/c.txt", "2", true)
@@ -609,5 +637,260 @@ func TestAcceptList(t *testing.T) {
 	}
 	if got := acceptList([]portalFilter{{Rules: []rule{{0, "*"}}}}); got != nil {
 		t.Fatal(got)
+	}
+}
+
+// RFC 6238 부록 B의 시험 값(뒤 여섯 자리)
+func TestTOTP(t *testing.T) {
+	secret := b32.EncodeToString([]byte("12345678901234567890"))
+	for at, want := range map[int64]string{59: "287082", 1111111109: "081804", 1234567890: "005924", 20000000000: "353130"} {
+		if got := totpCode(secret, at/totpStep); got != want {
+			t.Errorf("%d: %s, 기대 %s", at, got, want)
+		}
+	}
+	now := time.Unix(1234567890, 0)
+	step := now.Unix() / totpStep
+	for d, want := range map[int64]bool{-2: false, -1: true, 0: true, 1: true, 2: false} {
+		if _, ok := matchTOTP(secret, totpCode(secret, step+d), now, 0); ok != want {
+			t.Errorf("%d단계 차이: %v", d, ok)
+		}
+	}
+	if _, ok := matchTOTP(secret, totpCode(secret, step), now, step); ok {
+		t.Error("이미 쓴 번호를 다시 받음")
+	}
+	if _, ok := matchTOTP("", "000000", now, 0); ok {
+		t.Error("키가 없는데 통과함")
+	}
+}
+
+func body(user, pass, code string) string {
+	b, _ := json.Marshal(map[string]string{"user": user, "password": pass, "code": code})
+	return string(b)
+}
+
+func TestTwoStepLogin(t *testing.T) {
+	a := testAuth()
+	try := func(code string, status int, want string) {
+		t.Helper()
+		w := post(a, body("", "secret", code), "application/json")
+		if w.Code != status || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("%q: %d %s", code, w.Code, w.Body)
+		}
+	}
+	link, err := a.users.startTOTP("admin", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	try("", 200, "ok") // 번호를 확인하기 전에는 켜지지 않는다
+	u, _ := url.Parse(link)
+	secret := u.Query().Get("secret")
+	step := time.Now().Unix() / totpStep
+	if _, err := a.users.confirmTOTP("admin", "nope"); err != errCode {
+		t.Fatal(err)
+	}
+	if _, err := a.users.confirmTOTP("admin", totpCode(secret, step-1)); err != nil {
+		t.Fatal(err)
+	}
+	try("", 401, `"otp"`)
+	if len(a.fails) != 0 {
+		t.Fatal("번호를 묻는 것을 실패로 셈")
+	}
+	if w := post(a, body("", "bad", totpCode(secret, step)), "application/json"); !strings.Contains(w.Body.String(), `"wrong"`) {
+		t.Fatalf("비밀번호가 틀렸는데 %s", w.Body)
+	}
+	try("abcdef", 401, `"otp-wrong"`)
+	try(totpCode(secret, step), 200, "ok")
+	try(totpCode(secret, step), 401, `"otp-wrong"`) // 같은 번호는 한 번만
+
+	// 주소를 바꿔 가며 번호를 맞혀 보면 계정의 2단계 인증이 잠긴다.
+	a.fails = map[string]*failure{}
+	a.cfg.TrustProxy = true
+	from := func(ip int, code string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/login", strings.NewReader(body("admin", "secret", code)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("10.0.0.%d", ip))
+		w := httptest.NewRecorder()
+		a.login(w, r)
+		return w
+	}
+	for i := range maxCodeFails {
+		from(i, "abcdef")
+	}
+	if w := from(99, totpCode(secret, step+1)); w.Code != 403 || !strings.Contains(w.Body.String(), "otp-blocked") {
+		t.Fatalf("잠기지 않음: %d %s", w.Code, w.Body)
+	}
+	w := httptest.NewRecorder()
+	a.unblock(w, httptest.NewRequest("POST", "/unblock?ip=2fa:admin", nil))
+	if w := from(99, totpCode(secret, step+1)); w.Code != 200 {
+		t.Fatalf("풀리지 않음: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAccounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth", "users.json")
+	cfg := &Config{Auth: true, Password: "secret"}
+	u, err := newUsers(cfg, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]error{"admin": errExists, "": errName, "../x": errName, "Kim": errName, "a b": errName, "kim": nil} {
+		if err := u.add(name, "password1"); err != want {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	if u.add("lee", "short") != errShort || u.add("kim", "password1") != errExists || u.remove("admin") != errOwner {
+		t.Error("잘못된 계정을 받음")
+	}
+	a := newAuth(cfg, u)
+	login := func(user, pass string, want int) {
+		t.Helper()
+		if w := post(a, body(user, pass, ""), "application/json"); w.Code != want {
+			t.Fatalf("%s/%s: %d", user, pass, w.Code)
+		}
+		a.fails = map[string]*failure{}
+	}
+	login("kim", "password1", 200)
+	login("Kim", "password1", 200)
+	login("kim", "secret", 401)
+	login("", "secret", 200)
+	login("", "password1", 401)
+	login("nobody", "secret", 401)
+	uids := map[int]int{}
+	for _, s := range a.sessions {
+		uids[s.uid]++
+	}
+	if uids[firstUID] != 2 || uids[ownerUID] != 1 {
+		t.Fatalf("%v", uids)
+	}
+	// 지운 계정의 로그인은 끊기고 번호는 다시 쓰지 않는다.
+	ended := 0
+	a.onEnd = func(string) { ended++ }
+	u.remove("kim")
+	a.drop(firstUID)
+	u.add("kim", "password2")
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "password2") {
+		t.Error("비밀번호를 그대로 저장함")
+	}
+	again, err := newUsers(cfg, path)
+	if k, ok := again.get("kim"); err != nil || !ok || k.UID != firstUID+1 || ended != 2 {
+		t.Fatalf("%v %+v %d", err, k, ended)
+	}
+	// 읽을 수 없는 파일을 빈 목록으로 여기면 2단계 인증이 꺼진다.
+	os.WriteFile(path, []byte("{"), 0o600)
+	if _, err := newUsers(cfg, path); err == nil {
+		t.Error("깨진 계정 파일을 받음")
+	}
+}
+
+// 두 계정이 같은 포트를 쓸 때 요청과 영상이 자기 계정으로만 가는지 본다.
+func TestGateRoutes(t *testing.T) {
+	t.Setenv("RB_RUN", t.TempDir())
+	a := testAuth()
+	g := testGate(a)
+	for _, uid := range []int{ownerUID, firstUID} {
+		serveWorker(t, uid, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, "%d %q %q %q", uid, r.Header.Get("Cookie"), r.Header.Get(headRelay), r.Header.Get(headSession))
+		}))
+	}
+	a.sessions["one"] = session{ownerUID, time.Now().Add(time.Hour)}
+	a.sessions["two"] = session{firstUID, time.Now().Add(time.Hour)}
+	ask := func(tok string) string {
+		r := httptest.NewRequest("GET", "/api/apps", nil)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: tok})
+		r.Header.Set(headRelay, "fake")
+		r.Header.Set(headSession, "fake")
+		w := httptest.NewRecorder()
+		g.routes().ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	one, two := ask("one"), ask("two")
+	if !strings.HasPrefix(one, fmt.Sprint(ownerUID, ` "" "" "`)) || !strings.HasPrefix(two, fmt.Sprint(firstUID, ` "" "" "`)) || strings.Contains(one+two, "fake") {
+		t.Fatal(one, two)
+	}
+
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	sb := newSwitchboard(udp)
+	go sb.run()
+	conns := map[int]*packetConn{}
+	for _, uid := range []int{ownerUID, firstUID} {
+		p, err := listenPackets(filepath.Join(workerDir(uid), "udp.sock"), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns[uid] = p
+		sb.connect(workerDir(uid))
+	}
+	for _, p := range conns {
+		for range 100 {
+			p.mu.Lock()
+			ok := p.gate != nil
+			p.mu.Unlock()
+			if ok {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	conns[ownerUID].announce("v=0\r\na=ice-ufrag:own\r\n")
+	conns[firstUID].announce("v=0\r\na=ice-ufrag:kim\r\n")
+	conns[firstUID].announce("v=0\r\na=ice-ufrag:own\r\n") // 남의 이름은 가로챌 수 없다
+	time.Sleep(100 * time.Millisecond)
+	for uid, ufrag := range map[int]string{ownerUID: "own", firstUID: "kim"} {
+		c, err := net.DialUDP("udp4", nil, udp.LocalAddr().(*net.UDPAddr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		name := ufrag + ":peer"
+		stun := append([]byte{0, 1, 0, byte(4 + (len(name)+3)&^3), 0x21, 0x12, 0xA4, 0x42, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 6, 0, byte(len(name))}, name...)
+		stun = append(stun, make([]byte, (4-len(name)%4)%4)...)
+		c.Write([]byte("stranger")) // STUN 전에는 아무 데도 가지 않는다
+		c.Write(stun)
+		c.Write([]byte("media"))
+		b := make([]byte, 100)
+		for _, want := range []string{string(stun), "media"} {
+			n, from, _ := conns[uid].ReadFrom(b)
+			if string(b[:n]) != want || from.String() != c.LocalAddr().String() {
+				t.Fatalf("%s: %q %v", ufrag, b[:n], from)
+			}
+			conns[uid].WriteTo([]byte("back"), from)
+			c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if n, err := c.Read(b); err != nil || string(b[:n]) != "back" {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestQR(t *testing.T) {
+	code, err := qr.Encode("otpauth://totp/x?secret=ABC", qr.L)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(drawQR(code), "\n"); lines != (code.Size+5)/2 {
+		t.Errorf("%d줄", lines)
+	}
+}
+
+// 로그인을 꺼 두면 계정 명령은 아무것도 바꾸지 않고 거절해야 한다.
+func TestAccountsNeedLogin(t *testing.T) {
+	cfg := &Config{Auth: false}
+	users, err := newUsers(cfg, filepath.Join(t.TempDir(), "users.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, _ := os.Pipe()
+	defer r.Close()
+	defer w.Close()
+	g := &Gate{cfg: cfg, users: users, auth: newAuth(cfg, users), notify: w}
+	rec := httptest.NewRecorder()
+	g.adminRoutes().ServeHTTP(rec, httptest.NewRequest("POST", "/user/add?name=kim", strings.NewReader("long-password")))
+	if rec.Code != 409 || users.many() {
+		t.Fatalf("로그인이 꺼졌는데 계정이 추가됨: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -221,7 +221,7 @@ func (f *Files) get(w http.ResponseWriter, r *http.Request) {
 	if full && d.sent.IsZero() {
 		d.sent = time.Now()
 		os.Chmod(filepath.Join(f.down, d.name), 0o400) // 다시 시작해도 또 보내지 않게 표시한다
-		log.Printf(tr("파일 다운로드 (%s, %s)", "File downloaded (%s, %s)"), f.srv.auth.clientIP(r), fileSize(d.size))
+		log.Printf(tr("파일 다운로드 (%s, %s)", "File downloaded (%s, %s)"), r.Header.Get(headWho), fileSize(d.size))
 		f.srv.broadcast(map[string]any{"t": "filedone", "id": d.id})
 	}
 }
@@ -411,7 +411,7 @@ func (f *Files) end(w http.ResponseWriter, r *http.Request) {
 			out = append(out, full)
 		}
 	}
-	log.Printf(tr("파일 업로드 (%s, %d개, %s)", "Files uploaded (%s, %d, %s)"), f.srv.auth.clientIP(r), len(p.paths), fileSize(total))
+	log.Printf(tr("파일 업로드 (%s, %d개, %s)", "Files uploaded (%s, %d, %s)"), r.Header.Get(headWho), len(p.paths), fileSize(total))
 	f.finish(p, out)
 	reply(w, 200, map[string]any{"ok": true})
 }

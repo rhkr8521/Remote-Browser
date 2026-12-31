@@ -167,6 +167,19 @@ jobs:
           test "$(login ci-test-only)" = 200 || { echo "::error::해제되지 않음"; exit 1; }
           sudo remote-browser logs login | tee log.txt
           grep -q 'Unblocked' log.txt
+          # 계정 추가, 로그인, 삭제와 2단계 인증
+          user() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"user\":\"$1\",\"password\":\"$2\"}" localhost:8080/api/login; }
+          printf 'ci-second-only\nci-second-only\n' | sudo remote-browser user add ci
+          test "$(user ci ci-second-only)" = 200 || { echo "::error::추가한 계정으로 로그인되지 않음"; exit 1; }
+          sudo docker exec remote-browser pgrep -u 64100 -f 'remote-browser worker' || { echo "::error::계정이 다른 사용자로 실행되지 않음"; exit 1; }
+          if sudo docker exec -u 64100 remote-browser ls /data/profile; then echo "::error::다른 계정의 파일이 보임"; exit 1; fi
+          key=$(sudo docker exec -u app -e XDG_RUNTIME_DIR=/tmp/runtime-app remote-browser remote-browser 2fa new ci test | sed -n 's/^key=//p')
+          code=$(python3 -c 'import base64,hashlib,hmac,struct,sys,time; h=hmac.new(base64.b32decode(sys.argv[1].replace(" ","")),struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest(); o=h[-1]&15; print("%06d"%((struct.unpack(">I",h[o:o+4])[0]&0x7fffffff)%1000000))' "$key")
+          sudo docker exec -u app -e XDG_RUNTIME_DIR=/tmp/runtime-app remote-browser remote-browser 2fa confirm ci "$code"
+          test "$(user ci ci-second-only)" = 401 || { echo "::error::2단계 인증 번호를 묻지 않음"; exit 1; }
+          sudo remote-browser 2fa off ci
+          echo y | sudo remote-browser user remove ci
+          test "$(user ci ci-second-only)" = 401 || { echo "::error::지운 계정으로 로그인됨"; exit 1; }
           # 시스템 언어가 한국어면 한국어, 그 외에는 영어
           LANG=ko_KR.UTF-8 remote-browser help | grep -q '사용법' || { echo "::error::한국어로 나오지 않음"; exit 1; }
           LANG=fr_FR.UTF-8 remote-browser help | grep -q 'Usage' || { echo "::error::영어로 나오지 않음"; exit 1; }

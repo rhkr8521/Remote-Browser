@@ -34,7 +34,7 @@ RUN set -e; sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/so
     rm -rf /opt/google /tmp/chrome.deb /var/lib/apt/lists/* /etc/apt/sources.list.d/google-chrome*; \
     mkdir -p /opt
 FROM base
-# app은 서버와 Chrome, dev는 Claude 앱을 실행한다. 번호가 겹치면 서로 읽을 수 있다.
+# app은 문지기(로그인), dev는 Claude 앱을 실행한다. Chrome은 계정마다 64001번부터 쓴다.
 RUN set -e; groupadd -g 64000 app; useradd -m -u 64000 -g app app; \
     groupadd -g 1000 dev; useradd -M -d /data/dev -s /bin/bash -u 1000 -g dev dev; \
     install -d -o dev -g dev /workspace

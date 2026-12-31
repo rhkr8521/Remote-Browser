@@ -160,9 +160,11 @@ func runAppHost() {
 }
 
 // listenUnix의 소켓은 폴더에 정해 둔 그룹만 접속할 수 있다.
-func listenUnix(path string) (net.Listener, error) {
+func listenUnix(path string) (net.Listener, error) { return listenSocket("unix", path) }
+
+func listenSocket(network, path string) (net.Listener, error) {
 	os.Remove(path)
-	ln, err := net.Listen("unix", path)
+	ln, err := net.Listen(network, path)
 	if err != nil {
 		return nil, err
 	}
@@ -391,20 +393,4 @@ func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 200, map[string]any{"ok": true})
-}
-
-// guard는 기능이 켜져 있고(nil이면 항상) 로그인한 사용자만 통과시킨다.
-func (s *Server) guard(on *bool, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case on != nil && !*on:
-			http.NotFound(w, r)
-		case !s.auth.ok(r):
-			reply(w, 401, map[string]any{"error": "login"})
-		case r.Method == "POST" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json"): // 다른 사이트의 폼을 막는다
-			reply(w, 415, map[string]any{"error": "json"})
-		default:
-			next(w, r)
-		}
-	}
 }

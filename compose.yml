@@ -31,7 +31,7 @@ services:
     volumes:
       - data:/data
       - ${WORKSPACE:-workspace}:/workspace
-    shm_size: 1gb
+    shm_size: 2gb
     stop_grace_period: 15s
     security_opt:
       # Chrome이 자체 보안 샌드박스를 만들 수 있게 한다.
