@@ -11,15 +11,31 @@
 <body>
 <main id="login" hidden>
   <form id="login-form">
-    <img src="icon.svg" alt="" width="40" height="40">
-    <h1>Remote Browser</h1>
-    <label id="user-row" hidden><span data-t="user"></span><input id="user" autocomplete="username" autocapitalize="off"></label>
-    <label><span data-t="password"></span><input id="password" type="password" autocomplete="current-password" required></label>
-    <label id="code-row" hidden><span data-t="code"></span><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
-    <button data-t="login"></button>
+    <section id="step-password">
+      <img src="icon.svg" alt="" width="44" height="44">
+      <h1 data-t="login"></h1>
+      <label id="user-row" hidden><span data-t="user"></span><input id="user" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+      <label for="password" data-t="password"></label>
+      <div id="password-box"><input id="password" type="password" autocomplete="current-password" required><button id="b-eye" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/><path class="off" d="M4 20L20 4"/></svg></button></div>
+      <button id="b-login" class="go" data-t="login"></button>
+    </section>
+    <section id="step-code" hidden>
+      <button id="b-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.500 6l-6 6 6 6"/></svg><span id="code-user"></span></button>
+      <h1><label for="code" data-t="codeTitle"></label></h1>
+      <div id="otp"><input id="code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="code-hint"><i></i><i></i><i></i><u></u><i></i><i></i><i></i></div>
+      <p id="code-hint" data-t="codeHint"></p>
+    </section>
+    <section id="step-blocked" hidden>
+      <img src="icon.svg" alt="" width="44" height="44">
+      <h1 id="blocked-title" tabindex="-1"></h1>
+      <p class="sub" id="blocked-sub"></p>
+      <p data-t="unblock"></p>
+      <div id="unblock"><code id="unblock-cmd"></code><button id="b-copy" type="button" data-t="copy"></button></div>
+      <button id="b-again" class="go ghost" type="button" data-t="again"></button>
+    </section>
     <p id="login-error" role="alert"></p>
-    <p id="insecure" hidden><span data-t="insecure"></span> <a id="https-link" data-t="useHttps"></a></p>
   </form>
+  <p id="insecure" hidden><span data-t="insecure"></span> <a id="https-link" data-t="useHttps"></a></p>
 </main>
 <div id="screen" hidden>
   <video id="video" autoplay playsinline></video>

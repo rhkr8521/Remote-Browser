@@ -138,7 +138,7 @@ jobs:
           key=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
           packaging/build-deb.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" debs
           packaging/build-repo.sh debs site "$key"
-          cp packaging/site/index.html packaging/site/icon.svg site/
+          cp packaging/site/index.html server/web/icon.svg site/
           rm -rf "$GNUPGHOME"
       - uses: actions/upload-pages-artifact@v3
         with:

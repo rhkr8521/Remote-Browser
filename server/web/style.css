@@ -1,24 +1,61 @@
-:root { color-scheme: light dark; --bg: #f2f5f3; --card: #fff; --ink: #17211e; --dim: #5a6a64; --line: #c9d3ce; --accent: #1f6f5c; --bad: #b3261e; }
-@media (prefers-color-scheme: dark) { :root { --bg: #14191a; --card: #1d2425; --ink: #e8eeeb; --dim: #9aaaa4; --line: #3a4644; --accent: #2f8a73; --bad: #ff8a80; } }
+:root { color-scheme: light dark; --bg: #f2f5f3; --card: #fff; --ink: #17211e; --dim: #5a6a64; --line: #c9d3ce; --accent: #1f6f5c; --link: #1f6f5c; --soft: #e7f0eb; --field: #fff; --bad: #b3261e; --bad-soft: #fdf3f2; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14191a; --card: #1d2425; --ink: #e8eeeb; --dim: #9aaaa4; --line: #3a4644; --accent: #2a7c67; --link: #7fd0b8; --soft: #14191a; --field: #161c1d; --bad: #ff8a80; --bad-soft: #2b1d1d; } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; font: 16px/1.5 system-ui, "Noto Sans KR", sans-serif; background: var(--bg); color: var(--ink); }
 button { font: inherit; cursor: pointer; }
 
-#login { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; }
-#login form { width: 100%; max-width: 360px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 32px 28px; }
-#login h1 { font-size: 22px; margin: 12px 0 24px; }
-#login label { display: block; margin-bottom: 16px; }
-#login label span { display: block; font-size: 14px; color: var(--dim); margin-bottom: 4px; }
-#login input { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
-#login button { width: 100%; padding: 11px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; }
-#login button:disabled { opacity: .6; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#login p { font-size: 14px; margin: 14px 0 0; }
-#login-error { color: var(--bad); }
+/* 로그인 */
+#login { min-height: 100%; display: grid; align-content: center; justify-items: center; gap: 18px; padding: 24px 16px; background: var(--soft); word-break: keep-all; }
+#login form { width: 100%; max-width: 392px; background: var(--card); border-radius: 18px; padding: 32px 34px 34px; box-shadow: 0 14px 40px #17604f1f; }
+#login img, #login svg { display: block; }
+#login h1 { font-size: 25px; line-height: 1.3; letter-spacing: -.02em; margin: 14px 0 20px; }
+#login h1:focus { outline: none; }
+#login p { margin: 0; font-size: 15px; }
+#login .sub { color: var(--dim); margin: -16px 0 22px; overflow-wrap: anywhere; }
+#login label:not(h1 label) { display: block; font-size: 14px; color: var(--dim); }
+#login input { width: 100%; height: 48px; font: inherit; font-size: 17px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--ink); }
+#login input:not(#code):focus { outline: 2px solid var(--link); outline-offset: -1px; }
+#user-row { margin-bottom: 14px; }
+#user-row input, #password-box { margin-top: 4px; }
+#password-box { position: relative; }
+#password-box input { padding-right: 52px; }
+#b-eye { position: absolute; right: 2px; top: 2px; width: 44px; height: 44px; padding: 10px; border: 0; background: none; color: var(--dim); }
+#b-eye[aria-pressed=false] .off { display: none; }
+#login .go { width: 100%; min-height: 50px; margin-top: 22px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 700; }
+#login .go:disabled { opacity: .6; }
+#login .ghost { border: 1px solid var(--line); background: none; color: var(--link); }
+#b-back { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; margin: -8px 0 0 -8px; padding: 0 8px 0 2px; border: 0; background: none; color: var(--link); font-weight: 600; }
+#b-back svg { width: 24px; }
+#b-back span { overflow-wrap: anywhere; text-align: start; }
+#step-code h1 { margin-top: 4px; }
+/* 보이지 않는 입력칸 하나를 여섯 칸 위에 덮는다. 붙여넣기와 문자 자동 완성이 그대로 된다. */
+#otp { position: relative; display: flex; align-items: center; gap: 7px; }
+#otp input { position: absolute; inset: 0; height: 100%; padding: 0; border: 0; background: none; color: transparent; caret-color: transparent; outline: none; letter-spacing: 2em; }
+#otp input::selection { background: none; }
+#otp i { flex: 1 1 0; min-width: 0; height: 60px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--field); font: 600 28px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+#otp u { flex: none; width: 9px; height: 2px; background: var(--line); }
+#otp.bad i { border-color: var(--bad); background: var(--bad-soft); }
+#otp input:focus ~ i.on { border: 2px solid var(--link); box-shadow: 0 0 0 4px color-mix(in srgb, var(--link) 18%, transparent); }
+#otp input:focus ~ i.on::after { content: ""; width: 2px; height: 28px; background: var(--link); animation: blink 1.1s steps(1) infinite; }
+#otp.busy i { opacity: .6; }
+#otp.bad + #code-hint { display: none; }
+@keyframes blink { 50% { opacity: 0; } }
+#code-hint { color: var(--dim); font-size: 14px; margin-top: 14px !important; }
+#unblock { position: relative; margin-top: 8px; background: #10231d; color: #e6f3ed; border-radius: 10px; padding: 13px 14px 54px; }
+#unblock code { font: 13.5px/1.6 ui-monospace, "DejaVu Sans Mono", monospace; word-break: normal; overflow-wrap: anywhere; user-select: all; }
+#b-copy { position: absolute; right: 7px; bottom: 7px; min-width: 64px; height: 40px; border: 0; border-radius: 7px; background: #29463c; color: #fff; font-size: 14px; font-weight: 600; }
+#login-error { color: var(--bad); margin-top: 14px !important; }
 #login-error:empty { display: none; }
-#insecure { color: var(--dim); }
+#insecure { color: var(--dim); font-size: 14px !important; text-align: center; }
 #insecure a { color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 480px) {
+  #login { align-content: start; background: var(--card); padding: 20px 6px; }
+  #login form { box-shadow: none; padding: 24px 16px 8px; }
+  #insecure { padding: 0 16px; }
+}
+@media (prefers-reduced-motion: reduce) { #otp i::after { animation: none !important; } }
 
 #screen { position: fixed; inset: 0; background: #14191a; overflow: hidden; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 #video { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; }

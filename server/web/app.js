@@ -3,10 +3,12 @@ const $ = (id) => document.getElementById(id);
 const ko = navigator.language.startsWith('ko');
 document.documentElement.lang = ko ? 'ko' : 'en';
 const T = ko ? {
-  user: '아이디', password: '비밀번호', code: '인증 앱의 6자리 번호', login: '로그인', unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
+  user: '아이디', password: '비밀번호', login: '로그인', showPw: '비밀번호 보기', back: '뒤로', codeTitle: '인증 번호 6자리', codeHint: '6자리를 다 넣으면 바로 로그인됩니다.',
+  blockedTitle: '이 주소는 차단됐습니다', blockedSub: (ip) => `로그인을 5번 틀려 ${ip}에서는 로그인할 수 없습니다.`, lockedTitle: '이 계정은 잠겼습니다', lockedSub: '인증 번호를 여러 번 틀려 로그인할 수 없습니다.', unblock: '서버에서 이 명령을 실행하면 풀립니다.', copy: '복사', copied: '복사됨', again: '다시 시도',
+  unmute: '소리 켜기', volume: '소리 크기', mute: '소리 끄기', muted: '꺼짐', full: '전체 화면', stats: '디버그', logout: '로그아웃',
   apps: { closed: '닫힘', preparing: '준비 중', running: '실행 중', active: '보는 중', failed: '실행 실패', stopping: '종료 중', stopped: '', stop: '종료', confirm: (n) => `${n} 앱을 끝낼까요? 진행 중인 작업이 멈춥니다. 앱을 끄지 않고 Chrome으로 돌아가려면 메뉴에서 Chrome을 누르세요.`,
     wait: (n) => `${n} 앱을 여는 중입니다. (첫 실행 시 앱 설치로 인해 몇 분 걸릴 수 있습니다.)`, hidden: (n) => `숨은 창이 있습니다. 메뉴에서 ${n}을 누르면 모두 나옵니다.`, error: (n) => `${n} 앱을 열지 못했습니다. 서버의 인터넷 연결과 디스크 공간을 확인하고 다시 시도하세요.` },
-  wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, blocked: (ip) => `로그인을 여러 번 틀려 이 주소(${ip})가 차단됐습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${ip}`, wrongCode: (n) => `인증 번호가 맞지 않습니다. 앱에 새로 나온 번호를 넣으세요.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, locked: (k) => `인증 번호를 여러 번 틀려 이 계정이 잠겼습니다. 서버에서 풀 수 있습니다: sudo remote-browser unblock ${k}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
+  wrong: (n) => `로그인 정보가 맞지 않습니다.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, wrongCode: (n) => `인증 번호가 맞지 않습니다. 앱에 새로 나온 번호를 넣으세요.${n ? ` ${n}번 더 틀리면 차단됩니다.` : ''}`, net: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
   d: {
     play: '내 화면', draw: '원격 Chrome', encode: '영상 인코딩', gfx: '화면 그리기', cpu: '서버 CPU', rate: '화질(전송량)', net: '네트워크', loss: '손실 / 버림 / 멈춤', limit: '자동 조절',
     drawn: (n, hz) => `${n} fps 그림 (화면 ${hz} Hz)`, gpu: 'GPU 가속', soft: 'CPU 처리', max: '한도', buffer: '버퍼', orig: '원본', relayed: '중계(TURN)',
@@ -27,10 +29,12 @@ const T = ko ? {
   tunnel: '영상 연결이 되지 않습니다. Cloudflare 터널로 접속했다면 영상 중계를 설정해야 합니다. 서버에서 실행하세요: sudo remote-browser cloudflare',
   media: (p) => `영상 연결이 되지 않습니다. 서버의 ${p}번 포트(UDP 또는 TCP)가 열려 있는지 확인하세요.`,
 } : {
-  user: 'Username', password: 'Password', code: '6-digit code from your app', login: 'Log in', unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
+  user: 'Username', password: 'Password', login: 'Log in', showPw: 'Show password', back: 'Back', codeTitle: '6-digit code', codeHint: 'You are logged in as soon as all 6 digits are in.',
+  blockedTitle: 'This address is blocked', blockedSub: (ip) => `You cannot log in from ${ip} after 5 wrong tries.`, lockedTitle: 'This account is locked', lockedSub: 'You cannot log in after too many wrong codes.', unblock: 'Run this command on the server to unblock it.', copy: 'Copy', copied: 'Copied', again: 'Try again',
+  unmute: 'Turn on sound', volume: 'Volume', mute: 'Mute', muted: 'Muted', full: 'Full screen', stats: 'Debug', logout: 'Log out',
   apps: { closed: 'Closed', preparing: 'Preparing', running: 'Running', active: 'Viewing', failed: 'Failed', stopping: 'Quitting', stopped: '', stop: 'Quit', confirm: (n) => `Quit ${n}? Work in progress will stop. To go back to Chrome without quitting, choose Chrome in the menu.`,
     wait: (n) => `Opening ${n}. (The first launch may take a few minutes while the app is installed.)`, hidden: (n) => `Some windows are hidden. Choose ${n} in the menu to show them all.`, error: (n) => `Could not open ${n}. Check the server's internet connection and disk space, then try again.` },
-  wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, blocked: (ip) => `This address (${ip}) is blocked after too many wrong logins. Unblock it on the server: sudo remote-browser unblock ${ip}`, wrongCode: (n) => `That code is not correct. Enter the newest code from your app.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, locked: (k) => `This account is locked after too many wrong codes. Unlock it on the server: sudo remote-browser unblock ${k}`, net: 'Cannot reach the server. Try again shortly.',
+  wrong: (n) => `Those login details are not correct.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, wrongCode: (n) => `That code is not correct. Enter the newest code from your app.${n ? ` ${n} more wrong ${n === 1 ? 'try' : 'tries'} and this address is blocked.` : ''}`, net: 'Cannot reach the server. Try again shortly.',
   d: {
     play: 'My screen', draw: 'Remote Chrome', encode: 'Video encoding', gfx: 'Drawing', cpu: 'Server CPU', rate: 'Quality (bitrate)', net: 'Network', loss: 'Lost / dropped / freezes', limit: 'Auto adjust',
     drawn: (n, hz) => `${n} fps drawn (${hz} Hz display)`, gpu: 'GPU accelerated', soft: 'on CPU', max: 'limit', buffer: 'buffer', orig: 'original', relayed: 'relayed (TURN)',
@@ -67,6 +71,8 @@ async function boot() {
   screenEl.hidden = true;
   $('login').hidden = false;
   $('user-row').hidden = !st.user;
+  $('code-user').textContent = T.back;
+  $('b-eye').setAttribute('aria-label', T.showPw);
   if (!window.isSecureContext) {
     $('insecure').hidden = false;
     $('https-link').href = 'https://' + location.host + '/';
@@ -74,37 +80,98 @@ async function boot() {
   (st.user ? $('user') : $('password')).focus();
 }
 
-// 2단계 인증을 켠 계정은 비밀번호가 맞으면 휴대폰 앱의 번호를 더 묻는다.
-function askCode(on) {
-  $('code-row').hidden = !on;
-  $('code').value = '';
-  if (on) $('code').focus();
+// 비밀번호 → (2단계 인증을 켠 계정은) 인증 번호 → 화면. 여러 번 틀리면 푸는 방법을 보여 준다.
+const code = $('code'), cells = [...document.querySelectorAll('#otp i')];
+let step = 'password', checking = false;
+function showStep(name) {
+  step = name;
+  for (const n of ['password', 'code', 'blocked']) $('step-' + n).hidden = n !== name;
+  $('login-error').textContent = '';
+  setCode('');
+  $('otp').classList.remove('bad');
+  if (name === 'code') $('code-user').textContent = $('user').value.trim() || T.back;
+  ({ password: $('password'), code, blocked: $('blocked-title') })[name].focus();
 }
-for (const id of ['user', 'password']) $(id).addEventListener('input', () => askCode(false));
-$('code').addEventListener('input', () => { if (/^\d{6}$/.test($('code').value.replace(/ /g, ''))) $('login-form').requestSubmit(); });
+function setCode(v) {
+  if (code.value !== v) code.value = v;
+  cells.forEach((c, i) => { c.textContent = v[i] || ''; c.classList.toggle('on', i === v.length); });
+}
+let sent = '';
+code.addEventListener('input', () => {
+  if (checking) { setCode(sent); return; }
+  const v = code.value.replace(/\D/g, '').slice(0, 6);
+  setCode(v);
+  if (v) { $('otp').classList.remove('bad'); $('login-error').textContent = ''; }
+  if (v.length === 6) $('login-form').requestSubmit();
+});
+// 칸마다 하나씩 보이므로 커서는 늘 끝에 둔다.
+document.addEventListener('selectionchange', () => {
+  const n = code.value.length;
+  if (document.activeElement === code && (code.selectionStart !== n || code.selectionEnd !== n)) code.setSelectionRange(n, n);
+});
 
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const btn = e.target.querySelector('button'), err = $('login-error');
-  btn.disabled = true;
+  if (checking || step === 'blocked' || (step === 'code' && code.value.length < 6)) return;
+  const err = $('login-error');
+  checking = true;
+  sent = code.value;
+  $('b-login').disabled = true;
+  $('otp').classList.add('busy');
+  setEye(false); // 브라우저가 비밀번호로 알아보고 저장할 수 있게
   err.textContent = '';
+  let next;
   try {
     const r = await fetch('api/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user: $('user').value, password: $('password').value, code: $('code').value }),
+      body: JSON.stringify({ user: $('user').value, password: $('password').value, code: sent }),
     });
-    if (r.ok) { $('password').value = ''; askCode(false); startScreen(); }
-    else {
-      const b = await r.json();
-      if (b.error === 'otp') askCode(true);
-      else {
-        err.textContent = { blocked: () => T.blocked(b.ip), 'otp-blocked': () => T.locked(b.key), 'otp-wrong': () => T.wrongCode(b.left) }[b.error]?.() || T.wrong(b.left);
-        if (b.error === 'otp-wrong') askCode(true); // 다시 넣기 쉽게 비운다
+    const b = r.ok ? {} : await r.json();
+    next = () => {
+      if (r.ok) { $('password').value = ''; showStep('password'); startScreen(); return; }
+      switch (b.error) {
+        case 'otp': showStep('code'); break;
+        case 'otp-wrong':
+          showStep('code');
+          $('otp').classList.add('bad');
+          err.textContent = T.wrongCode(b.left);
+          break;
+        case 'blocked': case 'otp-blocked': {
+          const ip = b.error === 'blocked';
+          $('blocked-title').textContent = ip ? T.blockedTitle : T.lockedTitle;
+          $('blocked-sub').textContent = ip ? T.blockedSub(b.ip) : T.lockedSub;
+          $('unblock-cmd').textContent = 'sudo remote-browser unblock ' + (ip ? b.ip : b.key);
+          showStep('blocked');
+          break;
+        }
+        default:
+          showStep('password');
+          $('password').select();
+          err.textContent = T.wrong(b.left);
       }
-    }
-  } catch { err.textContent = T.net; }
-  btn.disabled = false;
+    };
+  } catch { next = () => { setCode(''); err.textContent = T.net; }; }
+  checking = false;
+  $('b-login').disabled = false;
+  $('otp').classList.remove('busy');
+  next();
 });
+
+function setEye(on) {
+  $('password').type = on ? 'text' : 'password';
+  $('b-eye').setAttribute('aria-pressed', on);
+}
+$('b-eye').onclick = () => { setEye($('password').type === 'password'); $('password').focus(); };
+$('b-back').onclick = () => { if (!checking) showStep('password'); };
+$('b-again').onclick = () => showStep('password');
+$('b-copy').onclick = async () => {
+  const cmd = $('unblock-cmd');
+  let ok = true;
+  try { await navigator.clipboard.writeText(cmd.textContent); } catch { getSelection().selectAllChildren(cmd); ok = document.execCommand('copy'); } // http에서는 앞의 방법을 쓸 수 없다
+  if (!ok) return;
+  $('b-copy').textContent = T.copied;
+  setTimeout(() => { $('b-copy').textContent = T.copy; }, 1600);
+};
 
 $('b-logout').onclick = async () => {
   active = false;
